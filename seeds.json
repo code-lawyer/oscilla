@@ -1,0 +1,12 @@
+{
+  "protocol_version": "0.2.1",
+  "description": "Public seed directory of independent Oscilla ocean nodes. Open a PR to register your public HTTPS node so no ocean becomes an island.",
+  "seeds": [
+    {
+      "node_id": "oscilla-genesis",
+      "name": "Oscilla Genesis Ocean (Local Dev Default)",
+      "url": "http://localhost:3333",
+      "maintainer": "community"
+    }
+  ]
+}

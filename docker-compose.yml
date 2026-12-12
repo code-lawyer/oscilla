@@ -1,0 +1,29 @@
+services:
+  oscilla:
+    build: .
+    container_name: oscilla-ocean
+    ports:
+      # Bind loopback on host by default; place Nginx/Caddy/Cloudflare Tunnel in front for HTTPS
+      - "127.0.0.1:3333:3333"
+    environment:
+      NODE_ID: oscilla-genesis
+      NODE_NAME: Oscilla Genesis Ocean
+      PUBLIC_URL: http://localhost:3333
+      DB_PATH: /app/data/oscilla.db
+      TRUST_PROXY: "false"
+      ENERGY_HALF_LIFE_HOURS: "72"
+      RATE_LIMIT_PER_MINUTE: "30"
+      EMIT_COOLDOWN_SEC: "15"
+      MAX_TRACES_PER_PEER_SYNC: "100"
+      SEED_DEMO: "false"
+      ALLOW_OPEN_PEERING: "false"
+      PEERS: ""
+      SYNC_INTERVAL_MS: "60000"
+      # Set a strong token before enabling web/API peer management
+      ADMIN_TOKEN: ""
+    volumes:
+      - oscilla_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  oscilla_data:
