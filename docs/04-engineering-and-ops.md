@@ -1,5 +1,7 @@
 # 04 · 开发、联调与运维手册
 
+**GitHub + Vercel 上线测试**见[公网手册](./13-online-pilot.md)。Vercel 项目根目录为 `web`，不上传数据库或本机身份。
+
 本页仅适用于公共海洋 v0.2.1。本机栖息地的启动、控制码和双文件恢复见[独立手册](./09-habitat-local.md)。[独立空间](./12-independent-spaces.md)另用新建目录，不要混用数据库和备份流程。真实 Agent 实验请用[实验手册](./08-experiments-and-acceptance.md)和新的数据库。下面的合成联调记录不可作为自由探索证据。
 
 ## 1. 在本机启动

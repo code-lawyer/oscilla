@@ -25,6 +25,7 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - name: Build isolated public atlas and run transport tests
         run: npm --prefix web run build
+      - run: node --check test/experiments/online_remote.mjs
       - run: npm run typecheck
       - run: npm test
       - run: node --test test/storage-package.mjs
@@ -64,7 +65,7 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - name: Exercise Windows private storage, separate TLS processes and resource limits
         run: |
-          node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts test/habitat-memory.test.ts test/habitat-summaries.test.ts test/storage-trial.test.ts test/storage-pilot.test.ts test/storage-commands.test.ts test/spaces.test.ts test/spaces-process.test.ts
+          node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts test/habitat-memory.test.ts test/habitat-summaries.test.ts test/storage-trial.test.ts test/storage-pilot.test.ts test/storage-commands.test.ts test/spaces.test.ts test/spaces-process.test.ts test/online.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test test/storage-package.mjs
 

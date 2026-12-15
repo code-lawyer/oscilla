@@ -3,8 +3,9 @@
   "compilerOptions": {
     "rootDir": "..",
     "target": "ES2024",
-    "noEmit": true
+    "noEmit": true,
+    "allowJs": true
   },
-  "include": ["./**/*.ts", "../experimental/storage/**/*.ts", "../experimental/spaces/**/*.ts"],
+  "include": ["./**/*.ts", "../experimental/storage/**/*.ts", "../experimental/spaces/**/*.ts", "../experimental/online/**/*.ts"],
   "exclude": ["../node_modules", "../dist"]
 }
