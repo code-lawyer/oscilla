@@ -9,6 +9,7 @@ data/
 *.sqlite
 *.sqlite-*
 *.oscilla-pair.json
+*.oscilla-space.json
 /habitat-exports/
 oscilla-habitat-*.json
 oscilla-memory-*.md

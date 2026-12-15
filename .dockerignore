@@ -12,6 +12,7 @@ docs
 *.sqlite
 *.sqlite-*
 *.oscilla-pair.json
+*.oscilla-space.json
 habitat-ui
 habitat-exports
 oscilla-habitat-*.json

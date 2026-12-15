@@ -8,6 +8,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "spaces": "node --import tsx experimental/spaces/main.ts",
+    "spaces:pack": "node experimental/spaces/pack.mjs",
     "storage:trial": "node --import tsx experimental/storage/trial.ts",
     "storage:pilot": "node --import tsx experimental/storage/pilot/main.ts",
     "storage:pack": "node experimental/storage/pilot/pack.mjs",

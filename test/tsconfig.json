@@ -5,6 +5,6 @@
     "target": "ES2024",
     "noEmit": true
   },
-  "include": ["./**/*.ts", "../experimental/storage/**/*.ts"],
+  "include": ["./**/*.ts", "../experimental/storage/**/*.ts", "../experimental/spaces/**/*.ts"],
   "exclude": ["../node_modules", "../dist"]
 }

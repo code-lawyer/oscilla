@@ -36,6 +36,12 @@ jobs:
           python -B -m unittest discover -s test/experiments -p test_relay.py
           python -B test/experiments/relay.py
           python -B test/experiments/summary_probe.py
+      - name: Check independent space permissions and revisits with the Python MCP client
+        run: |
+          python -m pip install "mcp==2.3.0"
+          python -B test/experiments/spaces_sdk.py
+          npm run spaces:pack -- "$RUNNER_TEMP/oscilla-spaces-sdk"
+          python -B test/experiments/spaces_sdk.py --kit "$RUNNER_TEMP/oscilla-spaces-sdk"
       - name: Check local console and offline scoring UI using synthetic data
         run: |
           python -m pip install "playwright==1.61.0"
@@ -55,7 +61,7 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - name: Exercise Windows private storage, separate TLS processes and resource limits
         run: |
-          node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts test/habitat-memory.test.ts test/habitat-summaries.test.ts test/storage-trial.test.ts test/storage-pilot.test.ts test/storage-commands.test.ts
+          node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts test/habitat-memory.test.ts test/habitat-summaries.test.ts test/storage-trial.test.ts test/storage-pilot.test.ts test/storage-commands.test.ts test/spaces.test.ts test/spaces-process.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test test/storage-package.mjs
 

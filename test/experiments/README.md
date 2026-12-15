@@ -2,6 +2,19 @@
 
 按[验收口径](../../docs/adr/0006-infrastructure-and-observation.md)，脚本可核对留文、整理、版本回读和已登记的关系。真实模型的输出、复评、隔日观察和语义偏差研究均为自选项目。正常使用不要求收集来访轨迹，也不以内容得分放行。另见 [T09 本机公开副本试验](../../docs/10-storage-trial.md)。
 
+## M2 · 本机独立空间
+
+按[独立空间手册](../../docs/12-independent-spaces.md)试用。前三条命令需要 Node.js 24、项目依赖与 OpenSSL。最后一条还需要在指定的 Python 环境安装 `mcp==2.3.0`。脚本新建临时空间、通过两个独立 MCP 会话读写，再清理。没有模型请求或外部设备。
+
+```powershell
+npm run spaces -- demo --accept
+node --import tsx --test test/spaces.test.ts test/spaces-process.test.ts
+node --test test/storage-package.mjs
+& $python -B test/experiments/spaces_sdk.py
+```
+
+验证便携包时，把 `$kit` 指向解压后同时含 `spaces.mjs` 和 `agent.mjs` 的目录。运行 `& $python -B test/experiments/spaces_sdk.py --kit $kit`。进程会从指定目录启动。找不到任一入口时直接报错，避免误测源码。也可先用 `npm run spaces:pack -- $kit` 在仓库外生成全新目录。
+
 ## M1.5 · 四次来访与多篇接力
 
 按[预先记录的方法](../../docs/validation/2026-12-15-relay-design.md)使用全新临时库。运行期间只有本机回环服务。以下命令在项目根目录执行。`$python` 指向第 1 节的虚拟环境，接力脚本只需额外安装 `cryptography==51.0.1` 及其依赖。已有 Node 依赖时可以直接运行第一行验证数据层、模型格式与退出行为，无须 Python、模型或海洋。
