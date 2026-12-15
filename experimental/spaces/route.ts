@@ -3,11 +3,25 @@ import type { Access, Card } from "./space.js";
 import { returned, verifyReply, type Reply, type Request } from "./protocol.js";
 import type { Link } from "./transport.js";
 
+// A host processes several visitors on a single serial connection. Distinguish a
+// stalled host from one that is returning earlier visitors' replies. A matching
+// reply resets the idle period but never a request's absolute deadline.
+const stallMs = 5000;
+const requestMs = 15000;
+export const visitorWaitMs = requestMs + 2000;
+
 // Only unanswered calls live here. A transport loss after dispatch cannot say
 // whether the host committed a write. Neither end may retry it automatically.
 export class Room {
   private readonly waiting = new Map<string, (reply?: unknown) => void>();
+  private stall?: NodeJS.Timeout;
   constructor(readonly card: Card, private readonly link: Link) {}
+
+  private trackProgress() {
+    clearTimeout(this.stall);
+    this.stall = this.waiting.size && this.online ? setTimeout(() => this.link.close(), stallMs) : undefined;
+  }
+
   get online() { return !this.link.socket.destroyed; }
 
   async serve() {
@@ -18,9 +32,11 @@ export class Room {
         const complete = this.waiting.get(id);
         requireThat(complete, "INVALID");
         complete(reply);
+        this.trackProgress();
       }
     } finally {
       this.link.close();
+      clearTimeout(this.stall);
       for (const complete of this.waiting.values()) complete();
     }
   }
@@ -35,7 +51,7 @@ export class Room {
     requireThat(this.waiting.size < 16, "BUSY");
     const key = id("op");
     return new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => this.link.close(), 5000);
+      const timer = setTimeout(() => this.link.close(), requestMs);
       const complete = (reply?: unknown) => {
         clearTimeout(timer);
         this.waiting.delete(key);
@@ -43,8 +59,14 @@ export class Room {
         try { resolve(verifyReply(request, reply)); } catch (error) { reject(error); }
       };
       this.waiting.set(key, complete);
+      if (this.waiting.size === 1) this.trackProgress();
       try { this.link.send({ id: key, connection, access, request }); }
-      catch (error) { clearTimeout(timer); this.waiting.delete(key); reject(error); }
+      catch (error) {
+        clearTimeout(timer);
+        this.waiting.delete(key);
+        if (!this.waiting.size) clearTimeout(this.stall);
+        reject(error);
+      }
     });
   }
 }

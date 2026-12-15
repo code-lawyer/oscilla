@@ -314,3 +314,69 @@ test("a late arrival sees the remaining reception time and cannot use a visit pa
     }
   } finally { await hub.close(); host.close(); }
 });
+
+for (const failure of ["silent", "starved"] as const) {
+  test("a busy serial host can deliver receipts, with a bound on a " + failure + " request", { timeout: 30000 }, async t => {
+    const { startHub, connectVisitor } = await import("../experimental/spaces/hub.js");
+    const { dial } = await import("../experimental/spaces/transport.js");
+    const { packet } = await import("../experimental/spaces/protocol.js");
+    const [dir] = homes(t);
+    const { space } = Space.create(dir, { name: "慢回执" });
+    const host = Space.open(dir, true);
+    const hub = await startHub();
+    try {
+      const { link, auth, nonce } = await dial(hub.tickets.host, true);
+      link.send({ role: auth.role, secret: auth.secret, identity: host.register(nonce) });
+      assert.equal(await link.receive(3000), "READY");
+      const first = await connectVisitor(hub.tickets.write);
+      const second = await connectVisitor(hub.tickets.write);
+      async function next() {
+        const task = packet.parse(await link.receive(3000));
+        assert.ok("request" in task);
+        const result = host.visit(task.connection, task.access, task.request);
+        return () => link.send({ id: task.id, reply: { result } });
+      }
+      for (const guest of [first, second]) {
+        const visit = guest.call("enter", { space });
+        (await next())();
+        await visit;
+      }
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        const a = first.call("remember", { space, body: "第一份" });
+        const confirmA = await next();
+        const b = second.call("remember", { space, body: "第二份" });
+        const confirmB = await next();
+        // Each answer takes under five seconds, but the second waits for both.
+        t.mock.timers.tick(3200);
+        confirmA();
+        assert.equal((await a).status, "saved");
+        t.mock.timers.tick(3200);
+        confirmB();
+        assert.equal((await b).status, "saved");
+
+        const missing = assert.rejects(first.call("remember", { space, body: "第三份" }), /CHECK_RESULT/);
+        await next();
+        if (failure === "silent") {
+          t.mock.timers.tick(5001);
+        } else {
+          // Other valid replies must not keep a single missing save pending forever.
+          for (let i = 0; i < 3; i++) {
+            t.mock.timers.tick(4000);
+            const guide = second.call("guide", { space });
+            (await next())();
+            assert.equal((await guide).items.length, 3);
+          }
+          t.mock.timers.tick(3001);
+        }
+        await missing;
+        assert.equal((await second.call("discover")).items.length, 0);
+      } finally {
+        t.mock.timers.reset();
+        first.close();
+        second.close();
+        link.close();
+      }
+    } finally { await hub.close(); host.close(); }
+  });
+}

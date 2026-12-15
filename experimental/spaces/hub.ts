@@ -2,13 +2,14 @@ import { randomInt, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import { createServer } from "node:tls";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { z } from "zod";
 import { HabitatError, id, parse, ref, requireThat } from "../../src/habitat/common.js";
 import { certificate } from "../tls.js";
 import { verifyHost, type Space } from "./space.js";
 import { dial, Link, loopback, role, type Ticket } from "./transport.js";
 import { failure, packet, query, tools, verifyReply, type Action, type Query, type Reply } from "./protocol.js";
-import { Room, Visit } from "./route.js";
+import { Room, Visit, visitorWaitMs } from "./route.js";
 
 const hello = z.strictObject({ role, secret: ref.startsWith("key_"), identity: z.unknown().optional() });
 const permission = z.enum(["READY", "CONFLICT", "DENIED", "BUSY"]);
@@ -120,6 +121,8 @@ export async function hostSpace(space: Space, input: Ticket) {
             ? { error: "CHECK_RESULT" } : failure(error);
           link.send({ id, reply });
         }
+        // Let TLS flush before the next buffered frame starts a synchronous transaction.
+        await nextTurn();
       }
     } finally {
       for (const connection of visitors) space.end(connection);
@@ -145,7 +148,7 @@ export async function connectVisitor(input: Ticket) {
       try {
         link.send(request);
         let raw;
-        try { raw = await link.receive(7000); }
+        try { raw = await link.receive(visitorWaitMs); }
         catch {
           link.close();
           throw new HabitatError(action === "remember" ? "CHECK_RESULT" : "OFFLINE");
