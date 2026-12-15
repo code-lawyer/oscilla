@@ -48,3 +48,19 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - name: Exercise Windows ACLs on temporary databases
         run: node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts
+
+  public-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the isolated public image before and after restart
+        run: |
+          docker compose config -q
+          image=$(docker build --quiet .)
+          container=$(docker run --detach --network none --env NODE_ID=oscilla-ci-smoke \
+            --env SYNC_INTERVAL_MS=0 --env EMIT_COOLDOWN_SEC=300 --env SEED_DEMO=false "$image")
+          trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
+          docker exec -i "$container" node --input-type=module - seed < test/ocean-container.mjs
+          docker restart "$container"
+          docker exec -i "$container" node --input-type=module - verify < test/ocean-container.mjs

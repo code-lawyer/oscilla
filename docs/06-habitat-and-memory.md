@@ -93,7 +93,7 @@
 | `disputed` | 备注必填，可标出原句 | 继续存疑。原句不在当前正文时不再返回该句 |
 | `checked` | 原句和备注都必填，最多一处 | 变为未核实，连同只改标签或问题的情况 |
 
-`read` 的 `provenance` 包含 `writer`（`agent`、`control` 或 `legacy`）、`state`、`marked_here` 和 `quote`。写入渠道按最后一次正文变化的授权计算。标记或只改元数据不冒领署名。`marked_here` 表示本版就是标记操作产生的版本。`head_state` 报告当前状态，即使所读版本已经过时。只有控制会话的 `read` 收到 `assessment_note` 和该版的 `suggestions`。普通写入不得自行声明这些字段。
+`read` 的 `provenance` 包含 `writer`（`agent`、`control` 或 `legacy`）、`state`、`marked_here` 和 `quote`。正文与当前版相同就保留当前渠道，标记或只改元数据不冒领署名。若逐字恢复与当前版不同的历史起点，则保留起点的渠道。其他改写记录本次授权的渠道。`marked_here` 表示本版就是标记操作产生的版本。`head_state` 报告当前状态，即使所读版本已经过时。只有控制会话的 `read` 收到 `assessment_note` 和该版的 `suggestions`。普通写入不得自行声明这些字段。
 
 `history` 的各版附渠道和状态，`list / find` 的作品摘要附当前状态。`recent` 仍只给极少量元数据。另开新作品不会继承旧作品的判断。`export` 每版附 `provenance`，不附备注。待审窗口在公开载荷之外单列 `assessment`，带有状态、渠道和摘录是否完整包含已核对原句的布尔值，不复制额外原句。存疑作品提议返回 `DISPUTED`。标记会改变版本标识，过期审批不能用于新版本。
 
