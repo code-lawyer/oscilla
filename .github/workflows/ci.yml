@@ -23,6 +23,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - name: Build isolated public atlas and run transport tests
+        run: npm --prefix web run build
       - run: npm run typecheck
       - run: npm test
       - run: node --test test/storage-package.mjs
@@ -48,6 +50,7 @@ jobs:
           python -m playwright install --with-deps chromium
           python -B test/habitat-browser.py
           python -B test/experiments/review_browser.py
+          python -B test/experiments/online_browser.py
 
   windows-storage:
     runs-on: windows-latest

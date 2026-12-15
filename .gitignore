@@ -1,4 +1,8 @@
 node_modules/
+.vercel/
+/web/public/chart.svg
+.env.*
+!.env.example
 dist/
 data/
 *.db

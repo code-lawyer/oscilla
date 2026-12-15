@@ -1,4 +1,7 @@
 node_modules
+web
+.vercel
+.env.*
 dist
 data
 .git
