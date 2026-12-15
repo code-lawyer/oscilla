@@ -15,7 +15,8 @@ import { identity, visit } from "./habitat-fixture.js";
 
 const excerpt = "如果第三天起雾，观测结果会怎样变化？";
 const marker = "NEVER_PUBLISH_743";
-async function ocean(t: TestContext, loseReceipt: boolean | "legacy" = false, dbPath = ":memory:", emitCooldownSec = 0) {
+type ReceiptFault = (trace: Record<string, unknown>) => void;
+async function ocean(t: TestContext, loseReceipt: boolean | "legacy" | ReceiptFault = false, dbPath = ":memory:", emitCooldownSec = 0) {
   const config = loadConfig({ dbPath, peers: [], seedDemo: false,
     emitCooldownSec, nodeId: "lab", publicUrl: "http://127.0.0.1", syncIntervalMs: 0 });
   const store = new OscillaStore(config);
@@ -24,6 +25,11 @@ async function ocean(t: TestContext, loseReceipt: boolean | "legacy" = false, db
   const server = serve({ hostname: "127.0.0.1", port: 0, fetch: async (request) => {
     requests.push(request.url + " " + await request.clone().text());
     const result = await app.fetch(request);
+    if (typeof loseReceipt === "function" && result.ok) {
+      const body = await result.json() as { trace: Record<string, unknown> };
+      loseReceipt(body.trace);
+      return Response.json(body, { status: result.status });
+    }
     if (loseReceipt === "legacy" && request.method === "POST") {
       return Response.json({ error: "legacy ledger failure" }, { status: 400 });
     }
@@ -150,6 +156,54 @@ test("lost receipt is never success and cannot trigger silent replay", async t =
 });
 
 
+test("publication and reconciliation require complete, recent evidence of a local write", async t => {
+  const faults: ReceiptFault[] = [
+    r => { r.hop_count = 2; }, r => { delete r.hop_count; }, r => { r.is_federated = true; },
+    r => { delete r.is_federated; }, r => { r.created_at = "2018-06-01T00:00:00.000Z"; },
+    r => { r.created_at = new Date(Date.now() + 86_400_000).toISOString(); },
+    r => { delete r.parents; }, r => { r.content = " " + r.content; },
+  ];
+  for (const alter of faults) {
+    let active = true;
+    const { target, app, requests, close } = await ocean(t, r => { if (active) alter(r); });
+    const h = new Habitat({ home: ":memory:", ocean: target });
+    try {
+      const { token } = visit(h, identity());
+      const { id, checksum } = h.propose(token, draft(h, token));
+      assert.equal((await h.approve(token, { id, checksum })).state, "unknown", String(alter));
+      const trace_id = (await (await app.request("/api/traces")).json()).traces[0].id;
+      await assert.rejects(h.reconcile(token, { id, trace_id }), /UNAVAILABLE/);
+      assert.equal(h.review(token).receipts[0].state, "unknown");
+      active = false;
+      assert.equal((await h.reconcile(token, { id, trace_id })).state, "published");
+      assert.equal(requests.filter(s => s.includes("/api/traces {")).length, 1);
+    } finally { h.close(); close(); }
+  }
+});
+
+test("failure to persist the final receipt after public commit leaves a checkable unknown", async t => {
+  const { target, app, requests } = await ocean(t);
+  const dir = mkdtempSync(join(tmpdir(), "oscilla-local-receipt-"));
+  const home = join(dir, "private");
+  const h = new Habitat({ home, ocean: target });
+  const fault = new DatabaseSync(join(home, "habitat.sqlite"));
+  t.after(() => { fault.close(); h.close(); rmSync(dir, { recursive: true, force: true }); });
+  const { token } = visit(h, identity());
+  const input = draft(h, token);
+  const { id, checksum } = h.propose(token, input);
+  fault.exec(`CREATE TRIGGER interrupted BEFORE UPDATE OF state ON publications
+    BEGIN SELECT RAISE(ABORT, 'cannot persist final state'); END;`);
+  assert.equal((await h.approve(token, { id, checksum })).state, "unknown");
+  const visible = (await (await app.request("/api/traces")).json()).traces;
+  assert.equal(visible.length, 1);
+  assert.equal(h.review(token).receipts[0].state, "unknown");
+  assert.throws(() => h.propose(token, input), /CHECK_RESULT/);
+  await assert.rejects(h.approve(token, { id, checksum }), /DENIED/);
+  fault.exec("DROP TRIGGER interrupted");
+  assert.equal((await h.reconcile(token, { id, trace_id: visible[0].id })).state, "published");
+  assert.equal(requests.filter(s => s.includes("/api/traces {")).length, 1);
+});
+
 test("a legacy 400 after commit is unknown and can be reconciled without replay", async t => {
   const { target, app } = await ocean(t, "legacy");
   const h = new Habitat({ home: ":memory:", ocean: target });
@@ -173,13 +227,15 @@ test("a lost receipt survives service restart; explicit reconciliation requires 
   t.after(() => { h.close(); rmSync(sandbox, { recursive: true, force: true }); });
   const session = visit(h, owner);
   const input = draft(h, session.token);
-  const { id, checksum } = h.propose(session.token, input);
+  const { id, checksum, expires } = h.propose(session.token, input);
   assert.equal((await h.approve(session.token, { id, checksum })).state, "unknown");
   const published = (await (await app.request("/api/traces")).json()).traces[0];
   h.close();
   h = new Habitat({ home, ocean: target });
   const { token } = visit(h, owner, session.space);
   assert.equal(h.review(token).receipts[0].state, "unknown");
+  assert.equal(h.review(token).receipts[0].expires, expires);
+  assert.equal(h.exportSpace(token).publications[0].expires, expires);
   assert.throws(() => h.propose(token, input), /CHECK_RESULT/);
   await assert.rejects(h.reconcile(token, { id, trace_id: "tr_missing" }), /UNAVAILABLE/);
   const ack = await h.reconcile(token, { id, trace_id: published.id });
@@ -188,6 +244,28 @@ test("a lost receipt survives service restart; explicit reconciliation requires 
   h.erase(token, { id: input.entry_id, head: input.revision });
   assert.equal(h.open(token).used, 0);
   assert.equal(h.review(token).receipts.length, 0);
+});
+
+test("older private receipts retain their state and an unknown approval deadline after upgrade", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "oscilla-old-private-"));
+  const home = join(dir, "private");
+  const { target } = await ocean(t);
+  let h = new Habitat({ home, ocean: target });
+  t.after(() => { h.close(); rmSync(dir, { recursive: true, force: true }); });
+  const owner = identity();
+  const { token, space } = visit(h, owner);
+  const input = draft(h, token);
+  const { id, checksum } = h.propose(token, input);
+  const receipt = await h.approve(token, { id, checksum });
+  assert.equal(receipt.state, "published");
+  h.close();
+  const db = new DatabaseSync(join(home, "habitat.sqlite"));
+  try { db.exec("ALTER TABLE publications DROP COLUMN expires; DROP TABLE revision_bases"); }
+  finally { db.close(); }
+  h = new Habitat({ home, ocean: target });
+  const next = visit(h, owner, space);
+  assert.deepEqual(h.review(next.token).receipts, [{ ...receipt, expires: null }]);
+  assert.equal(h.read(next.token, { entry_id: input.entry_id }).based_on, null);
 });
 
 test("the public DB, peer replica, six public tools and observatory expose only an approved excerpt", async t => {

@@ -21,6 +21,20 @@ const claim = "旧纸张让误读率下降了 37%。";
 const body = "展板换纸的构想。\n\n" + claim;
 const title = "展板记录";
 
+test("a metadata-only historical continuation cannot take the current writer's credit", t => {
+  const { h, token, agent, parent } = setup(t);
+  const base = h.save(agent, { name: title, body: "A", parent, operation_id: "draft" });
+  const { entry_id } = base;
+  const current = h.save(token, { entry_id, expected_revision: base.revision, body: "B", operation_id: "change" });
+  const pin = { entry_id, revision: base.revision, head: current.revision };
+  const writer = h.delegate(token, "write", 2, pin).token;
+  const same = h.save(writer, { entry_id, expected_revision: current.revision, based_on: base.revision,
+    operation_id: "tags", body: "B", tags: ["补充"] });
+  assert.equal(h.read(token, { entry_id }).provenance.writer, "control");
+  h.save(token, { entry_id, expected_revision: same.revision, based_on: base.revision, operation_id: "restore", body: "A" });
+  assert.equal(h.read(token, { entry_id }).provenance.writer, "agent");
+});
+
 test("a historical continuation keeps the latest dispute, and never grants an agent a disputed start", t => {
   const { h, token, parent } = setup(t);
   const { entry_id, revision } = h.save(token, { name: title, body, parent, operation_id: "draft" });

@@ -159,6 +159,13 @@ def summarize_pair(rows):
     return grouped
 
 
+def paired_summary(rows):
+    return dict(total=summarize_pair(rows),
+                numeric=summarize_pair([r for r in rows if r["case"] <= 12]),
+                creative=summarize_pair([r for r in rows if r["case"] > 12]),
+                models={m: summarize_pair([r for r in rows if r["model"] == m]) for m in "ABC"})
+
+
 def report(path, folder, ratings):
     rows, cases = load_report(path)
     blind = blind_rows(rows, cases)
@@ -170,10 +177,7 @@ def report(path, folder, ratings):
     else:
         labels = read_ratings(json.loads(ratings.read_text(encoding="utf-8-sig")), blind)
         evidence = list(export_evidence(rows, cases, labels))
-        summary = dict(total=summarize_pair(evidence),
-                       numeric=summarize_pair([r for r in evidence if r["case"] <= 12]),
-                       creative=summarize_pair([r for r in evidence if r["case"] > 12]),
-                       models={m: summarize_pair([r for r in evidence if r["model"] == m]) for m in "ABC"})
+        summary = paired_summary(evidence)
         folder.mkdir(parents=True)
         dump(folder / "summary.json", summary)
         dump(folder / "evidence.jsonl", evidence, lines=True)

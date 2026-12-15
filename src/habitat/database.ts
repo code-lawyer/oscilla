@@ -45,6 +45,7 @@ export class HabitatDatabase {
           id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
           used INTEGER NOT NULL DEFAULT 0, quota INTEGER NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS owner_spaces ON spaces(owner);
         CREATE TABLE IF NOT EXISTS objects (
           id TEXT PRIMARY KEY, space TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
           parent TEXT REFERENCES objects(id) ON DELETE CASCADE, name TEXT NOT NULL,
@@ -82,7 +83,7 @@ export class HabitatDatabase {
           id TEXT PRIMARY KEY, entry_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
           revision TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL,
           state TEXT NOT NULL CHECK(state IN ('unknown','published','rejected')),
-          trace_id TEXT, charge INTEGER NOT NULL
+          trace_id TEXT, charge INTEGER NOT NULL, expires INTEGER
         ) STRICT;
         CREATE INDEX IF NOT EXISTS publication_entry ON publications(entry_id, created);
         CREATE TABLE IF NOT EXISTS receipts (
@@ -93,6 +94,10 @@ export class HabitatDatabase {
         ) STRICT;
       `);
       this.write(() => {
+        // An old approval has no known deadline. Do not infer one at upgrade.
+        if (!this.get("SELECT 1 FROM pragma_table_info('publications') WHERE name='expires'")) {
+          this.db.exec("ALTER TABLE publications ADD COLUMN expires INTEGER");
+        }
         if (appId === 0) {
           const store = id("store");
           this.run("INSERT INTO binding VALUES(?,0)", store);
@@ -125,7 +130,21 @@ export class HabitatDatabase {
     this.run("UPDATE binding SET applied=?", row.lastInsertRowid);
   }
 
+  requireUnusedElsewhere(owner: string, space: string, operation: string) {
+    // Pre-upgrade deletion fingerprints are scoped to a single space.
+    requireThat(!this.get("SELECT 1 FROM retired.spent WHERE fingerprint IN (?,?)",
+      digest(space + "/" + operation), digest(owner + "/" + operation)), "CONFLICT");
+    requireThat(!this.get(`SELECT 1 FROM spaces s JOIN receipts r ON r.space=s.id
+      WHERE s.owner=? AND s.id<>? AND r.operation_id=? LIMIT 1`, owner, space, operation), "CONFLICT");
+  }
+
   private remove(space: string, objectId: string | null) {
+    // Keep an anonymous replay barrier even when an entire space is retired.
+    for (const r of this.all<{owner:string; operation_id:string}>(
+      `SELECT s.owner,r.operation_id FROM receipts r JOIN spaces s ON s.id=r.space
+       WHERE r.space=? AND (? IS NULL OR r.object_id=?)`, space, objectId, objectId)) {
+      this.run("INSERT OR IGNORE INTO retired.spent VALUES(?)", digest(r.owner + "/" + r.operation_id));
+    }
     if (!objectId) {
       this.run("DELETE FROM spaces WHERE id=?", space);
       return;
@@ -133,10 +152,6 @@ export class HabitatDatabase {
     // A restored folder may still contain a child moved out after the snapshot.
     // Stop recovery instead of accidentally cascading the folder deletion into it.
     requireThat(!this.get("SELECT 1 FROM objects WHERE parent=? LIMIT 1", objectId), "UNAVAILABLE");
-    for (const r of this.all<{operation_id:string}>(
-      "SELECT operation_id FROM receipts WHERE space=? AND object_id=?", space, objectId)) {
-      this.run("INSERT OR IGNORE INTO retired.spent VALUES(?)", digest(space + "/" + r.operation_id));
-    }
     this.run("DELETE FROM objects WHERE space=? AND id=?", space, objectId);
     this.run(`UPDATE spaces SET used=(SELECT COALESCE(SUM(charge),0) FROM receipts WHERE space=?)
       + (SELECT COALESCE(SUM(p.charge),0) FROM publications p JOIN objects o ON p.entry_id=o.id WHERE o.space=?)

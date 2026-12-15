@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from revisit_compare import summarize_pair
+from revisit_compare import paired_summary
 from revisit_report import (LEFT, TASKS, aggregate, apply_rating, check_matrix, delivered, dump,
                             measure, read_ratings, require)
 
@@ -36,10 +36,7 @@ def rescore(folder, ratings, output):
                 and {r["case"] for r in rows} == set(range(1, 17))
                 and {r["variant"] for r in rows} in ({"base", "check"}, {"base", "think"}),
                 "expected 48 complete pairs")
-        summary = dict(total=summarize_pair(rows),
-                       numeric=summarize_pair([r for r in rows if r["case"] <= 12]),
-                       creative=summarize_pair([r for r in rows if r["case"] > 12]),
-                       models={m: summarize_pair([r for r in rows if r["model"] == m]) for m in "ABC"})
+        summary = paired_summary(rows)
     else:
         check_matrix([dict(r, pilot=False) for r in rows])
         summary = aggregate(rows)

@@ -26,6 +26,15 @@ const response = z.object({ choices: z.array(z.object({
   finish_reason: z.enum(["stop", "tool_calls"]), message,
 })).length(1) });
 const note = z.strictObject({ name: label, body: z.string().min(1) });
+const savedVersion = z.object({
+  status: z.literal("local"), entry_id: ref.startsWith("entry_"), revision: ref.startsWith("v_"),
+  previous: ref.startsWith("v_").nullable(),
+});
+function confirmSave(raw: unknown, work?: z.infer<typeof start> | null) {
+  const saved = parse(savedVersion, raw);
+  requireThat(work ? saved.entry_id === work.entry_id && saved.previous === work.head &&
+    saved.revision !== work.head && saved.revision !== work.revision : saved.previous === null, "INVALID");
+}
 const saveTool = {
   type: "function", function: {
     name: "save_note", description: "只在你想留下本机作品时使用。留空或不调用即可离开。",
@@ -182,7 +191,8 @@ async function checkingPlan(work: Work, ask: ReturnType<typeof inference>, free:
   requireThat(plan.length <= 2000 && plan !== work.body.trim(), "INVALID");
   const result = await send("suggest", { operation_id: id("op"), entry_id: work.entry_id,
     expected_revision: work.revision, plan });
-  parse(z.object({ status: z.literal("suggested"), entry_id: z.literal(work.entry_id), revision: z.literal(work.revision) }), result);
+  parse(z.object({ status: z.literal("suggested"), id: ref.startsWith("check_"),
+    entry_id: z.literal(work.entry_id), revision: z.literal(work.revision) }), result);
   return "suggested" as const;
 }
 
@@ -215,7 +225,7 @@ async function chooseWork(opened: z.infer<typeof state>, ask: ReturnType<typeof 
     const data = parse(note, { name: checkedText(parts[1]), body: checkedText(parts[2]) });
     const parent = opened.roots.find(folder => folder.name === "thoughts")?.id;
     const receipt = await send("save", { operation_id: id("op"), parent, ...data });
-    parse(z.object({ status: z.literal("local"), previous: z.null() }), receipt);
+    confirmSave(receipt);
     return true;
   }
   const match = /^READ ([1-8])$/.exec(choice ?? "");
@@ -241,7 +251,7 @@ async function chooseWork(opened: z.infer<typeof state>, ask: ReturnType<typeof 
   const text = checkedText(addition(work, /^APPEND[ \t]*\r?\n([\s\S]+)$/.exec(output ?? "")?.[1]));
   const receipt = await send("save", { operation_id: id("op"), entry_id: work.entry_id, expected_revision: work.revision,
     body: work.body + "\n\n" + text, reason: "本机模型选读后接续，保留原文" });
-  parse(z.object({ status: z.literal("local"), previous: z.literal(work.revision) }), receipt);
+  confirmSave(receipt, work);
   return true;
 }
 
@@ -323,7 +333,7 @@ async function main(mode: z.infer<typeof modes>, think: boolean) {
         parent: current.roots.find(folder => folder.name === "creations")?.id };
     }
   }
-  parse(z.object({ status: z.literal("local") }), await send(action, { operation_id, ...args }));
+  confirmSave(await send(action, { operation_id, ...args }), mode === "--continue" ? work : null);
   return true;
 }
 

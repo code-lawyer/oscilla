@@ -292,6 +292,43 @@ test("an interruption after appending a version rolls back title, search, quota,
   assert.throws(() => h.dismiss(token, { id, checksum }), /DENIED/);
 });
 
+test("operation ids are scoped to the signing identity, including after erasure and retirement", t => {
+  const h = new Habitat({ home: ":memory:" });
+  t.after(() => h.close());
+  const owner = identity();
+  const first = visit(h, owner), other = visit(h, owner);
+  const create = (token: string, name: string) => h.save(token, {
+    parent: h.open(token).roots[0].id, name, body: name, operation_id: "same" });
+  const a = create(first.token, "甲");
+  assert.deepEqual(create(visit(h, owner, first.space).token, "甲"), a);
+  assert.throws(() => create(other.token, "乙"), /CONFLICT/);
+  assert.equal(h.open(other.token).used, 0);
+  assert.equal(create(visit(h, identity()).token, "乙").status, "local");
+  const second = h.mkdir(first.token, { parent: h.open(first.token).roots[0].id, name: "目录", operation_id: "folder" });
+  h.erase(first.token, { id: a.entry_id, head: a.revision });
+  assert.throws(() => create(other.token, "乙"), /CONFLICT/);
+  h.retire(first.token, { space: first.space });
+  assert.ok(second.id);
+  assert.throws(() => h.mkdir(other.token, { parent: h.open(other.token).roots[0].id, name: "新目录",
+    operation_id: "folder" }), /CONFLICT/);
+  assert.equal(h.open(other.token).used, 0);
+});
+
+test("find matches tag values, not JSON punctuation, escapes or adjacent tags", t => {
+  const h = new Habitat({ home: ":memory:" });
+  t.after(() => h.close());
+  const { token } = visit(h, identity());
+  const first = h.save(token, { parent: h.open(token).roots[0].id, name: "初稿", body: "甲",
+    operation_id: "first", tags: ['one"two', "蓝", "绿"] });
+  const find = (query: string) => h.find(token, { query }).items.map(item => item.id);
+  assert.deepEqual(find('one"two'), [first.entry_id]);
+  for (const query of ["[", ",", '蓝","绿']) assert.deepEqual(find(query), []);
+  h.save(token, { entry_id: first.entry_id, expected_revision: first.revision, body: "甲",
+    operation_id: "second", tags: ["one,two"] });
+  assert.deepEqual(find(","), [first.entry_id]);
+  assert.deepEqual(find('one"two'), []);
+});
+
 test("a historical continuation records both its chosen base and the current head without overwriting either", t => {
   const h = new Habitat({ home: ":memory:" });
   t.after(() => h.close());

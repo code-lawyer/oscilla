@@ -356,11 +356,11 @@ type VisitFixture = {
     pin?: boolean | string; historyHead?: string; cut?: number; think?: boolean }) => Promise<{ status: number; requests: string[]; terminal: string }>;
 };
 
-async function selectionFixture(t: TestContext, loseSave = false) {
+async function selectionFixture(t: TestContext, loseSave: boolean | "incomplete" | "unrelated" = false) {
   const { login, port, control, origin } = await setup(t);
   let visitPort = port;
   if (loseSave) {
-    // A loopback proxy drops only the response, after the real service has committed.
+    // Only alter the response after the real service has committed.
     const proxy = createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -368,7 +368,13 @@ async function selectionFixture(t: TestContext, loseSave = false) {
         authorization: req.headers.authorization!, "x-oscilla-local": "1", "content-type": "application/json",
       } });
       const data = await reply.text();
-      if (req.url === "/agent/save" && reply.ok) return res.destroy();
+      if (req.url === "/agent/save" && reply.ok) {
+        if (loseSave === true) return res.destroy();
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(loseSave === "incomplete" ? { status: "local" }
+          : { ...JSON.parse(data), previous: "v_" + "x".repeat(24) }));
+        return;
+      }
       res.writeHead(reply.status, { "Content-Type": "application/json" });
       res.end(data);
     });
@@ -448,6 +454,17 @@ test("the visitor distinguishes a lost save receipt from a confirmed refusal", {
   assert.doesNotMatch(lost.terminal, /明确拒绝/);
   assert.equal((await current()).body, "CURRENT-CANARY\n\nnew text");
 });
+
+for (const fault of ["incomplete", "unrelated"] as const) {
+  test(`an ${fault} success receipt cannot confirm a visitor write`, { timeout: 15000 }, async t => {
+    const { run, current, work } = await selectionFixture(t, fault);
+    const result = await run("--continue", ["new text"], { pin: work.revision });
+    assert.equal(result.status, 1);
+    assert.match(result.terminal, /未能确认保存/);
+    assert.doesNotMatch(result.terminal, /已保存在本机|明确拒绝/);
+    assert.equal((await current()).body, "CURRENT-CANARY\n\nnew text");
+  });
+}
 
 test("continuing history needs an explicit base and head, never substitutes a newer draft", { timeout: 15000 }, async t => {
   const { run, old, work, current, save } = await selectionFixture(t);

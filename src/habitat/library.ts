@@ -88,8 +88,7 @@ export class Library {
   private record<T>(grant: Session, action: string, request: { operation_id: string },
                     perform: () => { objectId: string; result: T; storedBytes?: number }): T {
     const { space } = grant;
-    requireThat(!this.db.get("SELECT 1 FROM retired.spent WHERE fingerprint=?",
-      digest(space + "/" + request.operation_id)), "CONFLICT");
+    this.db.requireUnusedElsewhere(grant.owner, space, request.operation_id);
     const encoded = JSON.stringify(request);
     const fingerprint = digest(action + "|" + encoded);
     const prior = this.db.get<{ fingerprint: string; result: string }>(
@@ -144,7 +143,9 @@ export class Library {
           (old.head_state !== "disputed" && old.provenance.state !== "disputed"), "DISPUTED");
         question = data.question ?? old.question;
         tags = data.tags ?? old.tags;
-        if (old.body === data.body) channel = old.provenance.writer;
+        const head = data.based_on ? this.read(grant, { entry_id: entryId }) : old;
+        if (head.body === data.body) channel = head.provenance.writer;
+        else if (old.body === data.body) channel = old.provenance.writer;
         // A warning survives even a full rewrite. An endorsement applies to exactly one revision.
         const caution = ["disputed", "fiction", "hypothesis"];
         if (caution.includes(old.head_state)) carry = this.recordInfo(previous);
@@ -301,7 +302,8 @@ export class Library {
     const text = opts.query;
     return this.browse(grant, opts, `o.kind='entry' AND (o.id=? OR
       instr(lower(o.name),lower(?)) OR instr(lower(r.body),lower(?))
-      OR instr(lower(r.tags),lower(?)) OR instr(lower(r.question),lower(?)))`, Array(5).fill(text));
+      OR EXISTS (SELECT 1 FROM json_each(r.tags) WHERE instr(lower(value),lower(?)))
+      OR instr(lower(r.question),lower(?)))`, Array(5).fill(text));
   }
 
   disputed(grant: Session, input: unknown) {

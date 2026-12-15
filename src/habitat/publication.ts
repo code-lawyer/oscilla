@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { detectSecretLeak, EmitTraceSchema, LINK_RELATIONS, type EmitTraceInput } from "../types.js";
-import { LocalOcean, matches } from "../bridge/ocean.js";
+import { LocalOcean } from "../bridge/ocean.js";
 import { digest, id, parse, ref, requireThat, type Session } from "./common.js";
 import type { HabitatDatabase } from "./database.js";
 import { type Library, publicTraceId } from "./library.js";
@@ -28,7 +28,7 @@ type Preview = {
 type Pending = { space: string; charge: number; actor: string; controller: string; preview: Preview };
 type Receipt = {
   id: string; entry_id: string; revision: string; target: string; payload: string;
-  created: number; state: "published" | "rejected" | "unknown"; trace_id: string | null;
+  created: number; expires: number | null; state: "published" | "rejected" | "unknown"; trace_id: string | null;
 };
 function display(row: Receipt) {
   const link = row.trace_id ? row.target + "/?trace=" + row.trace_id : null;
@@ -170,7 +170,7 @@ export class Publication {
   async approve(token: string, input: unknown) {
     const pending = this.take(token, input);
     const { preview } = pending;
-    const { id, entry_id, revision, target, payload } = preview;
+    const { id, entry_id, revision, target, payload, expires } = preview;
     const { source } = this.recheck(pending);
     if (source) {
       const fresh = await this.ocean.reference(source.trace_id);
@@ -187,18 +187,24 @@ export class Publication {
       requireThat(this.db.run("UPDATE spaces SET used=used+? WHERE id=? AND used+?<=quota",
         charge, space, charge + this.reserved(space)).changes, "QUOTA");
       const created = this.now();
-      this.db.run("INSERT INTO publications VALUES(?,?,?,?,?,?,'unknown',NULL,?)",
-        id, entry_id, revision, target, encoded, created, charge);
+      this.db.run(`INSERT INTO publications(id,entry_id,revision,target,payload,created,state,trace_id,charge,expires)
+        VALUES(?,?,?,?,?,?,'unknown',NULL,?,?)`, id, entry_id, revision, target, encoded, created, charge, expires);
       this.recheck(pending);
-      return { id, entry_id, revision, target, payload: encoded, created, state: "unknown", trace_id: null };
+      return { id, entry_id, revision, target, payload: encoded, created, expires, state: "unknown", trace_id: null };
     });
     this.recheck(pending);
-    const result = await this.ocean.send(payload);
+    const result = await this.ocean.send(payload, row.created);
     // Revocation cannot take back a request already on the wire. Record the
     // outcome if the entry still exists, but never recreate a deleted row.
     if (result.state !== "unknown") {
-      this.db.write(() => this.db.run("UPDATE publications SET state=?,trace_id=? WHERE id=? AND state='unknown'",
-        result.state, result.trace_id, id));
+      try {
+        this.db.write(() => this.db.run("UPDATE publications SET state=?,trace_id=? WHERE id=? AND state='unknown'",
+          result.state, result.trace_id, id));
+      } catch {
+        // The public request already left. Return only the durable receipt
+        // after rechecking control, even when our local disk is now full.
+        return this.receipt(token, row.id);
+      }
     }
     this.controller(token);
     return this.receipt(token, row.id);
@@ -206,7 +212,7 @@ export class Publication {
 
   private receipt(token: string, key: string) {
     const { space } = this.controller(token);
-    const row = this.db.get<Receipt>(`SELECT p.id,p.entry_id,p.revision,p.target,p.payload,p.created,p.state,p.trace_id
+    const row = this.db.get<Receipt>(`SELECT p.id,p.entry_id,p.revision,p.target,p.payload,p.created,p.expires,p.state,p.trace_id
       FROM publications p JOIN objects o ON p.entry_id=o.id WHERE o.space=? AND p.id=?`, space, key);
     requireThat(row, "UNAVAILABLE");
     return display(row);
@@ -216,9 +222,7 @@ export class Publication {
     const { id, trace_id } = parse(reference.extend({ id: ref }), input);
     const receipt = this.receipt(token, id);
     requireThat(receipt.state === "unknown" && receipt.target === this.ocean.target, "CONFLICT");
-    const record = await this.ocean.fetchTrace(trace_id);
-    requireThat(matches(record, receipt.payload) && record.hop_count === 0 &&
-      Date.parse(record.created_at) >= receipt.created, "UNAVAILABLE");
+    await this.ocean.verify(trace_id, receipt.payload, receipt.created);
     this.db.write(() => {
       this.controller(token);
       requireThat(this.db.run("UPDATE publications SET state='published',trace_id=? WHERE id=? AND state='unknown'",
@@ -229,7 +233,7 @@ export class Publication {
 
   receipts(token: string, all = false, entryId: string | null = null) {
     const { space } = this.controller(token);
-    return this.db.all<Receipt>(`SELECT p.id,p.entry_id,p.revision,p.target,p.payload,p.created,p.state,p.trace_id
+    return this.db.all<Receipt>(`SELECT p.id,p.entry_id,p.revision,p.target,p.payload,p.created,p.expires,p.state,p.trace_id
       FROM publications p JOIN objects o ON p.entry_id=o.id WHERE o.space=?
       AND (? IS NULL OR o.id=?) ORDER BY p.state='unknown' DESC,p.created DESC LIMIT ?`,
       space, entryId, entryId, all ? -1 : 50).map(display);

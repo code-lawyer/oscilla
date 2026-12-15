@@ -24,6 +24,15 @@ function agree(text) {
   const check = Object.assign(el("input"), { type: "checkbox", required: true });
   return el("label", "", check, text);
 }
+function freezeFields(form) {
+  const fields = form.querySelectorAll("input:enabled, textarea:enabled, select:enabled");
+  form.setAttribute("aria-busy", "true");
+  for (const field of fields) field.disabled = true;
+  return () => {
+    form.removeAttribute("aria-busy");
+    for (const field of fields) field.disabled = false;
+  };
+}
 function form(title, handler, ...items) {
   const submit = el("button", "primary", title);
   submit.type = "submit";
@@ -469,9 +478,7 @@ function editor(prior, source, suggestion) {
     if (fingerprint !== lastRequest) { operation_id = operation(); lastRequest = fingerprint; }
     // Freeze the submitted snapshot through the subsequent read as well. The
     // response must never replace text typed while either request was pending.
-    const fields = f.querySelectorAll("input, textarea, select");
-    for (const input of fields) input.disabled = true;
-    f.setAttribute("aria-busy", "true");
+    const restore = freezeFields(f);
     state.className = "meta";
     state.textContent = "正在保存到本机…";
     let saved;
@@ -498,8 +505,8 @@ function editor(prior, source, suggestion) {
       }));
       state.className = "error";
     } finally {
-      f.removeAttribute("aria-busy");
-      if (!saved) for (const input of fields) input.disabled = false;
+      if (!saved) restore();
+      else f.removeAttribute("aria-busy");
     }
   }, prior ? el("h3", "", prior.name) : home,
     prior ? el("p", "mono", "基于 " + prior.revision) : field("标题", "name", "", { required: true, maxLength: 120 }),
@@ -607,11 +614,14 @@ function assess(item) {
     }
     const fingerprint = JSON.stringify(args);
     if (fingerprint !== lastRequest) { lastRequest = fingerprint; operation_id = operation(); }
-    await api("assess", { ...args, operation_id });
-    if (route !== routeId || !f.isConnected) return;
+    const restore = freezeFields(f);
+    try {
+      await api("assess", { ...args, operation_id });
+    } finally { restore(); }
+    if (route !== routeId || !f.isConnected || !modal.open) return;
     modal.close();
     await refreshInfo();
-    await read(item.entry_id);
+    if (route === routeId) await read(item.entry_id, undefined, route);
   }, state, hint, original, quote, note, release,
   el("p", "meta", "备注明文保存在本机，不交给 Agent，也不随作品导出。保存将新增一个版本、使用存储额度，并使原待审提议失效。"));
   dialog("核对与标记", el("p", "", item.name + "　·　当前为「" + labels[item.provenance.state] + "」"), f);
@@ -812,7 +822,8 @@ async function reviews() {
   for (const record of receipts) {
     const state = { published: "已确认公开", rejected: "海洋明确拒绝", unknown: "发送结果待核对" }[record.state];
     const card = el("article", "review", el("h3", record.state === "published" ? "accent" : "warn", state),
-      el("p", "meta", time(record.created)), payloadView(record));
+      el("p", "meta", time(record.created), record.expires ? " · 原批准截止 " + time(record.expires) : " · 旧记录未保留期限"),
+      payloadView(record));
     if (record.link) {
       const link = el("a", "", "查看公开痕迹 " + record.trace_id);
       Object.assign(link, { href: record.link, target: "_blank", rel: "noopener noreferrer" });

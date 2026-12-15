@@ -198,6 +198,45 @@ def check_pending_save(page):
     expect(page.locator("article.reading")).to_have_text("回读中断")
 
 
+def check_pending_assessment(page):
+    click(page, "欢迎信")
+    click(page, "写一封信")
+    page.locator("[name=name]").fill("核对回执")
+    page.locator("[name=body]").fill("待核对的文字")
+    click(page, "保存到本机")
+    click(page, "核对与标记")
+    page.locator("dialog [name=state]").select_option("disputed")
+    note = page.locator("dialog [name=note]")
+    note.fill("原始备注")
+    pending = []
+    page.route("**/control/assess", lambda r: pending.append(r), times=1)
+    with page.expect_request("**/control/assess"):
+        click(page, "保存标记")
+    for field in ("note", "quote", "state"):
+        expect(page.locator(f"dialog [name={field}]")).to_be_disabled(timeout=1100)
+    pending[0].fulfill(status=409, json={"error": "CONFLICT"})
+    expect(note).to_be_editable()
+    expect(note).to_have_value("原始备注")
+    note.fill("重试后的备注")
+    page.route("**/control/open", lambda r: pending.append(r), times=1)
+    with page.expect_request("**/control/open"):
+        click(page, "保存标记")
+    click(page, "继续修订")
+    body = page.locator("#paper [name=body]")
+    body.fill("刚打开的新草稿")
+    with page.expect_response("**/control/open"):
+        pending[-1].continue_()
+    # A subsequent user action must not let the old route replace this editor.
+    click(page, "Agent 访问")
+    click(page, "关闭窗口")
+    expect(body).to_have_value("刚打开的新草稿")
+    click(page, "保存新版本")
+    expect(page.locator("#paper")).to_contain_text("当前输入仍在")
+    expect(body).to_have_value("刚打开的新草稿")
+    page.once("dialog", lambda d: d.accept())
+    click(page, "欢迎信")
+
+
 def check_history(page):
     click(page, "欢迎信")
     click(page, "写一封信")
@@ -620,6 +659,7 @@ def main():
             click(page, "确认删除")
             expect(page.locator("dialog")).not_to_be_visible()
             check_pending_save(page)
+            check_pending_assessment(page)
             check_history(page)
             check_metadata(page)
             check_newlines(page)
