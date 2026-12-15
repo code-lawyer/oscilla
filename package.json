@@ -8,12 +8,16 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "habitat": "tsx src/bridge/server.ts",
+    "habitat:prod": "node dist/bridge/server.js",
+    "habitat:visit": "node dist/bridge/visitor.js",
+    "habitat:agent": "node dist/bridge/agent.js",
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "build": "tsc",
     "start:prod": "node dist/server.js",
     "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

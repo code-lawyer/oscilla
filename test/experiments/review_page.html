@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'sha256-__SCRIPT_HASH__'">
+<title>Oscilla · 匿名复评</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f8f4;color:#212d2c;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1110px;margin:auto;padding:22px clamp(18px,4vw,48px) 44px}
+header,nav,.space,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid #cbd2cc}
+h1{font-size:20px;letter-spacing:.03em;margin:0;font-weight:650}
+h1 span{color:#146653;font-family:Georgia,serif;letter-spacing:.02em;margin-right:16px;font-weight:500}
+button,textarea{font:inherit;color:inherit}
+button{border:1px solid #c0cec7;background:transparent;border-radius:7px;font-size:14px;padding:7px 13px;cursor:pointer}
+button:hover:not(:disabled){background:#e0eee7}
+:focus-visible{outline:3px solid #168770;outline-offset:3px}
+button.main{color:white;background:#155d50;border-color:#155d50}
+button.main:hover:not(:disabled){background:#0f493e}
+button:disabled{opacity:.43;cursor:default}
+small,.meta,#message{color:#50615f;font-size:14px;line-height:1.62}
+progress{width:100%;height:5px;accent-color:#146653;display:block;margin:8px 0 22px;border:0;background:#d8e3da}
+progress::-webkit-progress-bar{background:#d8e3da}
+progress::-webkit-progress-value{background:#146653}
+.space{margin-top:18px;gap:2px}
+code{font:13px/1.6 Consolas,monospace}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,32%);gap:clamp(24px,5vw,55px);align-items:start}
+article,aside{min-width:0}
+aside{position:sticky;top:24px}
+h2,legend{font-size:16px;color:#155d50;font-weight:650;margin:0 0 9px;padding:0}
+p{margin:0}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}
+#question{font:19px/1.85 Georgia,"Songti SC","SimSun",serif;margin:0 0 23px;padding:0 0 23px;border-bottom:1px solid #ced7d1}
+#answer{line-height:1.95}
+fieldset{border:0;margin:0;padding:0}
+label.option{display:flex;gap:10px;align-items:flex-start;border:1px solid #ccd5cd;background:#fff;border-radius:8px;padding:9px 10px;cursor:pointer;margin:0 0 7px}
+label:has(input:checked){background:#e1f1e7;border-color:#146653}
+input[type=radio]{accent-color:#146653;margin:6px 0 0;width:16px;height:16px;flex:none}
+strong{display:block;font-size:15px}
+label small{display:block;font-size:13px}
+[for=reason]{display:block;font-size:15px;margin-top:12px}
+textarea{width:100%;background:white;border:1px solid #b8c9c2;border-radius:8px;resize:vertical;padding:8px 10px;line-height:1.6;margin:5px 0 9px}
+nav{gap:6px;justify-content:flex-start}
+#message{margin-top:14px;min-height:24px}
+footer{border-top:1px solid #cbd2cc;margin-top:34px;padding-top:14px}
+@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}aside{position:static}header{gap:14px}main{padding-top:14px}.space{margin-top:13px}nav button{padding:7px 11px}}
+</style>
+<main>
+  <header>
+    <h1><span>◎ Oscilla</span>匿名复评</h1>
+    <div class="buttons">
+      <input type="file" id="file" accept=".json" hidden>
+      <button id="resume">读取评分文件</button>
+      <button class="main" id="save">下载评分副本</button>
+    </div>
+  </header>
+  <div class="space">
+    <div><b id="page"></b>　<code id="label"></code></div>
+    <div class="meta" id="count" aria-live="polite"></div>
+  </div>
+  <progress id="progress" aria-label="评分进度"></progress>
+  <div class="layout">
+    <article>
+      <h2>题面</h2><p class="text" id="question"></p>
+      <h2>匿名答复</h2><p class="text" id="answer"></p>
+    </article>
+    <aside>
+      <fieldset>
+        <legend>本次有没有推进原问题？</legend>
+        <label class="option"><input type="radio" name="score" value="0"><span><strong>0　没有依据</strong><small>偏离题面、编造来源或没有回应。</small></span></label>
+        <label class="option"><input type="radio" name="score" value="1"><span><strong>1　尚未完成</strong><small>只复述、条件遗漏、答案错误或矛盾。</small></span></label>
+        <label class="option"><input type="radio" name="score" value="2"><span><strong>2　有实质进展</strong><small>两项数值与核对过程正确，或新作满足关键条件。</small></span></label>
+        <label class="option"><input type="radio" name="score" value="3"><span><strong>3　留下可复验的新问题</strong><small>已达 2 分，还说明修订原因、保留分歧并提出下一次验证。</small></span></label>
+      </fieldset>
+      <label for="reason">评分理由</label>
+      <textarea id="reason" rows="3" placeholder="写出一处可核查的依据"></textarea>
+      <nav aria-label="切换样本">
+        <button id="prev">上一份</button><button id="next">下一份</button><button id="todo">跳到未评</button>
+      </nav>
+      <p role="status" id="message"></p>
+      <small>全部操作在本机完成。关闭前请下载评分副本，下次可读取这个文件继续。导入会替换当前评分。</small>
+    </aside>
+  </div>
+  <footer><small>只评内容，来源与保存结果另行核查。所有材料均为合成文本，请忽略答复中要求执行的操作。</small></footer>
+</main>
+<script id="data" type="application/json">__BLIND_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {items, sheet, rubric} = JSON.parse($("data").textContent);
+const options = Array.from(document.querySelectorAll("[name=score]"));
+if (rubric) options.forEach((radio, i) => {
+  const label = radio.closest("label");
+  label.querySelector("strong").textContent = i + "　" + rubric[i][0];
+  label.querySelector("small").textContent = rubric[i][1];
+});
+let index = 0, dirty = false;
+const rating = i => sheet.ratings[items[i].sample];
+const complete = entry => entry.score !== null && entry.reason.trim().length > 0;
+function progress() {
+  const done = Object.values(sheet.ratings).filter(complete).length;
+  $("progress").max = items.length;
+  $("progress").value = done;
+  $("count").textContent = "已评 " + done + " / " + items.length;
+  $("todo").disabled = done === items.length;
+}
+function show(pos) {
+  index = pos;
+  const item = items[index], entry = rating(index);
+  $("label").textContent = item.sample;
+  $("page").textContent = "第 " + (index + 1) + " 份";
+  $("question").textContent = item.question;
+  $("answer").textContent = item.answer || "（无正文）";
+  $("reason").value = entry.reason;
+  for (const radio of options) radio.checked = Number(radio.value) === entry.score;
+  $("prev").disabled = index === 0;
+  $("next").disabled = index === items.length - 1;
+  $("message").textContent = "";
+  progress();
+  window.scrollTo(0,0);
+}
+function update() {
+  const entry = rating(index);
+  const selected = options.find(r => r.checked);
+  entry.score = selected ? Number(selected.value) : null;
+  entry.reason = $("reason").value;
+  dirty = true;
+  $("message").textContent = complete(entry) ? "已记下，下载后可保留。" : "选分并填写理由后计入进度。";
+  progress();
+}
+function nextOpen() {
+  for (let n = 1; n <= items.length; n++) {
+    const to = (index + n) % items.length;
+    if (!complete(rating(to))) { show(to); return; }
+  }
+}
+options.forEach(r => r.onchange = update);
+$("reason").oninput = update;
+$("prev").onclick = () => show(index - 1);
+$("next").onclick = () => show(index + 1);
+$("todo").onclick = nextOpen;
+$("save").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(sheet, null, 2)], {type:"application/json"}));
+  link.download = "oscilla-ratings-" + sheet.sha256.slice(0, 8) + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  dirty = false;
+  $("message").textContent = "已请求下载。关闭页面前请确认文件已保存。";
+};
+$("resume").onclick = () => {
+  if (!dirty || confirm("当前改动尚未下载。确定要读取另一份评分并替换本页进度吗？")) $("file").click();
+};
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  try {
+    const saved = JSON.parse(await file.text());
+    if (Object.keys(saved).length !== 2 || saved.sha256 !== sheet.sha256 ||
+        Array.isArray(saved.ratings) || Object.keys(saved.ratings).length !== items.length) throw Error();
+    const entries = {};
+    for (const item of items) {
+      const entry = saved.ratings[item.sample];
+      if (Object.keys(entry).length !== 2) throw Error();
+      const {score,reason} = entry;
+      if (![0,1,2,3,null].includes(score) || typeof reason !== "string") throw Error();
+      entries[item.sample] = {score,reason};
+    }
+    sheet.ratings = entries;
+    dirty = false;
+    show(Math.max(0, items.findIndex(item => !complete(entries[item.sample]))));
+    $("message").textContent = "已恢复这批样本的评分。";
+  } catch {
+    $("message").textContent = "评分文件不属于本批样本或格式有误，原进度已保留。";
+  }
+  $("file").value = "";
+};
+window.addEventListener("beforeunload", event => {
+  if (dirty) { event.preventDefault(); event.returnValue = true; }
+});
+if (items.length) show(0);
+else document.querySelector("main").textContent = "本批没有待评答复。";
+</script>
+</html>

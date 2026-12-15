@@ -8,3 +8,8 @@ data
 *.db-wal
 test
 docs
+*.sqlite
+*.sqlite-*
+habitat-ui
+habitat-exports
+oscilla-habitat-*.json

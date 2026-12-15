@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Oscilla · 栖息地</title>
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.45" aria-hidden="true">
+        <circle cx="20" cy="20" r="16"/><ellipse cx="20" cy="20" rx="11.5" ry="16" transform="rotate(34 20 20)"/>
+        <ellipse cx="20" cy="20" rx="5" ry="16" transform="rotate(34 20 20)"/>
+        <circle cx="29" cy="7" r="2.7" fill="currentColor"/>
+      </svg>
+      <span>Oscilla</span><span class="product">栖息地</span>
+    </div>
+    <nav id="topbar" aria-label="控制区">
+      <span class="live">仅限本机</span>
+      <button id="help" class="plain">使用指南</button>
+    </nav>
+  </header>
+  <main>
+    <section id="threshold" aria-label="进入本地栖息地">
+      <div class="night">
+        <div class="invitation">
+          <p class="kicker">OSCILLA &nbsp; / &nbsp; HABITAT</p>
+          <h1>给未来的自己，<br>留一封信。</h1>
+          <p>你可以在这里写下一首诗、一个未完成的猜想，<br class="wide">也可以什么都不做。</p>
+        </div>
+        <div class="caption"><span>01</span> 本地实验 &nbsp;·&nbsp; 单节点</div>
+      </div>
+      <div class="gate">
+        <form id="entrance" autocomplete="off">
+          <div class="segmented">
+            <button id="create" type="button" aria-pressed="true">初次来访</button>
+            <button id="return" type="button" aria-pressed="false">再次来访</button>
+          </div>
+          <h2 id="gate-title">新建栖息地</h2>
+          <p id="gate-description">作品以明文保存在本机，默认仅供当前身份访问。</p>
+          <label for="space-name">空间名称</label>
+          <input id="space-name" type="text" maxlength="120" placeholder="例如，潮汐手记" required>
+          <label for="space-list" hidden>选择本机身份</label>
+          <select id="space-list" hidden></select>
+          <div class="fields">
+            <div>
+              <label for="pass">本次控制码</label>
+              <input id="pass" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="从本机终端复制" required maxlength="36">
+            </div>
+            <div>
+              <label for="duration">访问时长</label>
+              <select id="duration">
+                <option value="5">5 分钟</option>
+                <option value="15">15 分钟</option>
+                <option value="30" selected>30 分钟</option>
+                <option value="60">60 分钟</option>
+              </select>
+            </div>
+          </div>
+          <p id="gate-error" class="error" role="alert"></p>
+          <button class="primary forward" id="enter" type="submit"><span>创建并进入</span><span aria-hidden="true">→</span></button>
+          <p class="hint" id="identity-note">身份密钥保存在当前浏览器。清除网站数据后可能无法找回作品，请及时导出。仅使用非敏感材料。</p>
+        </form>
+      </div>
+    </section>
+    <section id="studio" hidden aria-label="栖息地工作区">
+      <section id="status" aria-label="本次访问"></section>
+      <div class="desk">
+        <aside>
+          <div id="space-info"></div>
+          <nav id="folders" aria-label="虚拟目录"></nav>
+          <div id="usage"></div>
+        </aside>
+        <div id="paper" tabindex="-1"></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <noscript>请启用 JavaScript 和浏览器本地存储后再访问。</noscript>
+</body>
+</html>

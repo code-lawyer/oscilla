@@ -209,12 +209,12 @@ export function createOscillaApp(
     try {
       body = await c.req.json();
     } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
+      return c.json({ status: "rejected", error: "Invalid JSON body" }, 400);
     }
 
     const parsed = EmitTraceSchema.safeParse(body);
     if (!parsed.success) {
-      return c.json({ error: "Validation failed", details: z.flattenError(parsed.error) }, 400);
+      return c.json({ status: "rejected", error: "Validation failed", details: z.flattenError(parsed.error) }, 400);
     }
 
     try {
@@ -224,13 +224,12 @@ export function createOscillaApp(
       if (err instanceof ServiceError) {
         return c.json(
           err.retryAfterSec
-            ? { error: err.message, retry_after_sec: err.retryAfterSec }
-            : { error: err.message },
+            ? { status: "rejected", error: err.message, retry_after_sec: err.retryAfterSec }
+            : { status: "rejected", error: err.message },
           err.statusCode
         );
       }
-      const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: message }, 400);
+      return c.json({ status: "unknown", error: "Publication outcome unknown. Check the target before retrying." }, 503);
     }
   });
 

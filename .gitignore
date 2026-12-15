@@ -6,3 +6,9 @@ data/
 *.db-wal
 .env
 .DS_Store
+*.sqlite
+*.sqlite-*
+/habitat-exports/
+oscilla-habitat-*.json
+__pycache__/
+.venv/

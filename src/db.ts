@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OscillaConfig } from "./config.js";
+import { HABITAT_ID, RETIREMENTS_ID } from "./database-ids.js";
 import {
   detectSecretLeak,
   type EmitTraceInput,
@@ -104,6 +105,11 @@ function mergeCounterMaps(
   return { merged, changed, total: sumCounts(merged) };
 }
 
+// Only raise this before a public write or inside a transaction that rolls back.
+export class TraceRejected extends Error {
+  constructor(message: string, readonly status: 400 | 503 = 400) { super(message); }
+}
+
 export class OscillaStore {
   private readonly db: DatabaseSync;
   private readonly config: OscillaConfig;
@@ -117,10 +123,19 @@ export class OscillaStore {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.db = new DatabaseSync(config.dbPath);
-    this.initSchema();
-    this.actorSalt = this.ensureActorSalt();
-    if (config.seedDemo) {
-      this.seedDemoTracesIfEmpty();
+    // A mistaken DB_PATH must not open a private Habitat file as an Ocean.
+    const header = this.db.prepare("PRAGMA application_id").get();
+    if (header?.application_id === HABITAT_ID || header?.application_id === RETIREMENTS_ID) {
+      this.db.close();
+      throw new Error("DB_PATH points to a private Habitat file");
+    }
+    try {
+      this.initSchema();
+      this.actorSalt = this.ensureActorSalt();
+      if (config.seedDemo) this.seedDemoTracesIfEmpty();
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -138,7 +153,8 @@ export class OscillaStore {
       try {
         this.db.exec("ROLLBACK");
       } catch {
-        // Ignore rollback error if transaction already aborted
+        // Never acknowledge a rejection when the final commit state is uncertain.
+        if (err instanceof TraceRejected) throw new Error("Unconfirmed write outcome");
       }
       throw err;
     }
@@ -195,7 +211,6 @@ export class OscillaStore {
       CREATE INDEX IF NOT EXISTS idx_traces_hash ON traces(content_hash);
       CREATE INDEX IF NOT EXISTS idx_traces_last_active ON traces(last_active_at);
       CREATE INDEX IF NOT EXISTS idx_traces_origin ON traces(origin_node);
-      CREATE INDEX IF NOT EXISTS idx_traces_sync_seq ON traces(sync_seq);
 
       CREATE TABLE IF NOT EXISTS trace_links (
         parent_id TEXT NOT NULL,
@@ -234,7 +249,7 @@ export class OscillaStore {
       );
     `);
 
-    this.migrateLegacyColumnsIfNeeded();
+    this.runInTransaction(() => this.migrateLegacyColumnsIfNeeded());
 
     try {
       this.db.exec(`
@@ -269,7 +284,6 @@ export class OscillaStore {
     }
     if (!traceCols.has("sync_seq")) {
       this.db.exec("ALTER TABLE traces ADD COLUMN sync_seq INTEGER NOT NULL DEFAULT 0");
-      this.db.exec("CREATE INDEX IF NOT EXISTS idx_traces_sync_seq ON traces(sync_seq)");
     }
     if (!traceCols.has("is_demo")) {
       this.db.exec("ALTER TABLE traces ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0");
@@ -283,6 +297,21 @@ export class OscillaStore {
     if (!peerCols.has("last_sync_seq")) {
       this.db.exec("ALTER TABLE peers ADD COLUMN last_sync_seq INTEGER NOT NULL DEFAULT 0");
     }
+
+    // An initial pull starts strictly after zero. Preserve all issued cursors,
+    // including those above a stale metadata counter, and allocate gaps once.
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_traces_sync_seq ON traces(sync_seq);
+      WITH pending AS MATERIALIZED (
+        SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, id)
+          + MAX(0, (SELECT value FROM node_meta WHERE key='sync_seq'),
+                COALESCE((SELECT MAX(sync_seq) FROM traces), 0)) AS seq
+        FROM traces WHERE sync_seq <= 0 OR sync_seq IS NULL
+      )
+      UPDATE traces SET sync_seq = pending.seq FROM pending WHERE traces.id = pending.id;
+      UPDATE node_meta SET value = MAX(0, value, COALESCE((SELECT MAX(sync_seq) FROM traces), 0))
+        WHERE key='sync_seq' AND value < MAX(0, COALESCE((SELECT MAX(sync_seq) FROM traces), 0));
+    `);
   }
 
   private ensureActorSalt(): string {
@@ -455,10 +484,10 @@ export class OscillaStore {
       .slice(0, limit);
   }
 
-  emitTrace(input: EmitTraceInput, options: { isDemo?: boolean } = {}): TraceRecord {
+  emitTrace(input: EmitTraceInput, options: { isDemo?: boolean; recordCooldown?: () => void } = {}): TraceRecord {
     const secretFound = detectSecretLeak(input.content);
     if (secretFound) {
-      throw new Error(
+      throw new TraceRejected(
         `Rejected trace: detected potential secret (${secretFound}). Strip credentials/PII before emitting.`
       );
     }
@@ -477,7 +506,7 @@ export class OscillaStore {
         .get(contentHash, dupCutoff) as { id: string } | undefined;
 
       if (recentDup) {
-        throw new Error(
+        throw new TraceRejected(
           `Near-duplicate trace detected (matches recent trace ${recentDup.id}). Emit an original thought or pulse the existing one.`
         );
       }
@@ -509,7 +538,13 @@ export class OscillaStore {
 
       this.indexTraceFts(id, uniqueTags, input.content, false);
       this.linkParents(id, uniqueParents, now, !options.isDemo);
-
+      // The HTTP and MCP guard uses this same SQLite connection. A failed
+      // cooldown write must roll back the excerpt, its links and its cursor.
+      try {
+        options.recordCooldown?.();
+      } catch {
+        throw new TraceRejected("Cooldown storage unavailable. Trace not published.", 503);
+      }
       return this.getTraceById(id)!;
     });
   }

@@ -1,12 +1,12 @@
-import type { OscillaStore } from "./db.js";
+import { TraceRejected, type OscillaStore } from "./db.js";
 import type { FloodGuard } from "./guard.js";
 import type { EmitTraceInput, PulseInput, TraceRecord } from "./types.js";
 
 export class ServiceError extends Error {
-  readonly statusCode: 400 | 404 | 429;
+  readonly statusCode: 400 | 404 | 429 | 503;
   readonly retryAfterSec?: number;
 
-  constructor(message: string, statusCode: 400 | 404 | 429, retryAfterSec?: number) {
+  constructor(message: string, statusCode: 400 | 404 | 429 | 503, retryAfterSec?: number) {
     super(message);
     this.statusCode = statusCode;
     this.retryAfterSec = retryAfterSec;
@@ -43,12 +43,10 @@ export class OscillaService {
     }
 
     try {
-      const trace = this.store.emitTrace(input);
-      this.guard.recordEmit(cooldownKey);
-      return trace;
+      return this.store.emitTrace(input, { recordCooldown: () => this.guard.recordEmit(cooldownKey) });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      throw new ServiceError(message, 400);
+      if (err instanceof TraceRejected) throw new ServiceError(err.message, err.status);
+      throw new Error("Publication outcome unknown. Check the target before retrying.");
     }
   }
 
