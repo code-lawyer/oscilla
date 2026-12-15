@@ -9,6 +9,8 @@ export default function status(req, res) {
   const revision = process.env.VERCEL_GIT_COMMIT_SHA;
   res.end(JSON.stringify({
     service:'oscilla', mode:'sample', writable:false,
+    invitationKeyConfigured:process.env.VERCEL_ENV === 'production' &&
+      /^[\w-]{59}$/.test(process.env.OSCILLA_ISSUER ?? ''),
     revision:/^[a-f0-9]{40}$/.test(revision ?? '') ? revision.slice(0,12) : 'local',
   }));
 }
