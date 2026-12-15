@@ -9,6 +9,31 @@ import { loadConfig } from "../src/config.js";
 import { OscillaStore } from "../src/db.js";
 import { Habitat } from "../src/habitat/service.js";
 
+test("retrying a signed first visit after restart returns the same space, never a retired one", t => {
+  const folder = mkdtempSync(join(tmpdir(), "oscilla-retry-"));
+  const home = join(folder, "home");
+  let h = new Habitat({ home });
+  t.after(() => { h.close(); rmSync(folder, { recursive: true, force: true }); });
+  const owner = identity();
+  const creation = "new_abcdefghijklmnopqrstuvwx";
+  function create(key = owner, name = "初次来访", create_id = creation) {
+    const nonce = h.challenge({ key: key.spki, minutes: 5, create: name, create_id });
+    return h.enter(nonce, key.proof(nonce));
+  }
+  const lost = create();
+  h.close();
+  h = new Habitat({ home });
+  const retry = create();
+  assert.equal(retry.space, lost.space);
+  assert.notEqual(retry.token, lost.token);
+  assert.throws(() => create(owner, "另一个名字"), /CONFLICT/);
+  assert.notEqual(create(identity()).space, lost.space);
+  assert.notEqual(create(owner, "初次来访", "new_zyxwvutsrqponmlkjihgfedc").space, lost.space);
+  h.retire(retry.token, { space: retry.space });
+  assert.throws(() => create(), /CONFLICT/);
+  assert.throws(() => h.challenge({ key: owner.spki, minutes: 5, space: lost.space, create_id: creation }), /INVALID/);
+});
+
 test("only a fresh proof from the owner opens a returning habitat, even after restart", (t) => {
   const sandbox = mkdtempSync(join(tmpdir(), "oscilla-return-"));
   const home = join(sandbox, "private");

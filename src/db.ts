@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OscillaConfig } from "./config.js";
-import { HABITAT_ID, RETIREMENTS_ID } from "./database-ids.js";
+import { HABITAT_ID, PILOT_DATABASE_IDS, RETIREMENTS_ID } from "./database-ids.js";
 import {
   detectSecretLeak,
   type EmitTraceInput,
@@ -123,11 +123,15 @@ export class OscillaStore {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.db = new DatabaseSync(config.dbPath);
-    // A mistaken DB_PATH must not open a private Habitat file as an Ocean.
+    // Never initialize Ocean tables, even transiently, in a private database.
     const header = this.db.prepare("PRAGMA application_id").get();
     if (header?.application_id === HABITAT_ID || header?.application_id === RETIREMENTS_ID) {
       this.db.close();
       throw new Error("DB_PATH points to a private Habitat file");
+    }
+    if (header?.application_id === PILOT_DATABASE_IDS.device || header?.application_id === PILOT_DATABASE_IDS.relay) {
+      this.db.close();
+      throw new Error("DB_PATH points to a private storage pilot file");
     }
     try {
       this.initSchema();
@@ -791,8 +795,8 @@ export class OscillaStore {
     }
 
     if (options.tag?.trim()) {
-      conditions.push("t.tags_json LIKE ? COLLATE NOCASE");
-      params.push(`%"${options.tag.trim().toLowerCase()}"%`);
+      conditions.push("EXISTS (SELECT 1 FROM json_each(t.tags_json) AS tag WHERE tag.value = ? COLLATE NOCASE)");
+      params.push(options.tag.trim().toLowerCase());
     }
 
     const trimmedQuery = options.query?.trim();
@@ -811,10 +815,10 @@ export class OscillaStore {
       const idRows = this.db
         .prepare(
           `SELECT t.* FROM traces t
-           WHERE (t.id = ? OR t.id LIKE ?) AND ${baseWhere}
+           WHERE (t.id = ? OR instr(lower(t.id), lower(?)) = 1) AND ${baseWhere}
            LIMIT 20`
         )
-        .all(trimmedQuery, `${trimmedQuery}%`, ...params) as unknown as RawTraceRow[];
+        .all(trimmedQuery, trimmedQuery, ...params) as unknown as RawTraceRow[];
       for (const r of idRows) matchedById.set(r.id, r);
 
       // 2. FTS5 search with origin/tag pushed into SQL JOIN
@@ -835,22 +839,21 @@ export class OscillaStore {
             .all(ftsExpr, ...params) as unknown as RawTraceRow[];
           for (const r of ftsRows) matchedById.set(r.id, r);
         } catch {
-          // Ignore malformed FTS syntax; LIKE below handles fallback
+          // Literal substring matching below also handles malformed FTS syntax.
         }
       }
 
       // 3. CJK / symbol substring search with origin/tag pushed into SQL
       const terms = trimmedQuery.split(/\s+/).filter(Boolean).slice(0, 5);
       for (const term of terms) {
-        const pattern = `%${term}%`;
-        const likeRows = this.db
+        const literalRows = this.db
           .prepare(
             `SELECT t.* FROM traces t
-             WHERE (t.content LIKE ? COLLATE NOCASE OR t.tags_json LIKE ? COLLATE NOCASE)
+             WHERE (instr(lower(t.content), lower(?)) OR instr(lower(t.tags_json), lower(?)))
                AND ${baseWhere}`
           )
-          .all(pattern, pattern, ...params) as unknown as RawTraceRow[];
-        for (const r of likeRows) matchedById.set(r.id, r);
+          .all(term, term, ...params) as unknown as RawTraceRow[];
+        for (const r of literalRows) matchedById.set(r.id, r);
       }
 
       rows = Array.from(matchedById.values());
@@ -983,7 +986,7 @@ export class OscillaStore {
   }
 
   mergeRemoteTrace(remote: RemoteTrace, peerUrl: string): "inserted" | "updated" | "ignored" {
-    if (remote.hop_count >= 6) return "ignored";
+    if (remote.is_demo || remote.hop_count >= 6) return "ignored";
     if (detectSecretLeak(remote.content)) return "ignored";
 
     const incomingResMap: Record<string, number> =

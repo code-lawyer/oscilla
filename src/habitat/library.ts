@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { assessmentState, digest, id, label, parse, ref, requireThat, textValue, writer, type Session } from "./common.js";
 import type { HabitatDatabase } from "./database.js";
+import { guide, memoryGuide, readLinks, recordOrigin, validateLinks, versionRef, type Links, type Origin } from "./memory.js";
 
 const operation = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const content = textValue.min(1).refine(s => s.trim().length > 0 && Buffer.byteLength(s) <= 16 * 1024);
@@ -13,9 +14,16 @@ export const createEntry = z.strictObject({ ...fields, parent: ref, name: label 
 export const publicTraceId = z.string().regex(/^tr_[a-zA-Z0-9_-]{3,77}$/);
 const fork = createEntry.extend({ trace_id: publicTraceId });
 export type Source = { trace_id: string; origin_node: string; checksum: string };
-const save = z.union([createEntry, z.strictObject({ ...fields, entry_id: ref, expected_revision: ref, based_on: ref.optional() })]);
+const save = z.union([createEntry.extend({ on_conflict: z.literal("number").optional() }),
+  z.strictObject({ ...fields, entry_id: ref, expected_revision: ref, based_on: ref.optional() })]);
 const read = z.strictObject({ entry_id: ref, revision: ref.optional() });
+const remember = z.strictObject({
+  operation_id: operation, name: label.max(96).optional(), body: content, tags: fields.tags,
+  references: z.array(versionRef).max(3).default([]),
+  if_current: z.array(versionRef).max(3).optional(),
+});
 const page = { limit: z.number().int().min(1).max(50).default(20), cursor: z.string().max(100).optional() };
+const backlinks = versionRef.extend(page);
 const history = z.strictObject({ entry_id: ref, ...page });
 const recent = z.strictObject({});
 const list = z.strictObject({ parent: ref, ...page });
@@ -27,9 +35,10 @@ const suggestion = z.strictObject({
   entry_id: ref, expected_revision: ref, operation_id: operation, plan: textValue.trim().min(1).max(2000),
 });
 type Suggestion = { id: string; revision: string; created: number; plan: string };
-export const tools = { save, suggest: suggestion, read, history, list, recent, find, mkdir, move, fork };
+export const tools = { save, suggest: suggestion, read, history, list, recent, find, mkdir, move, fork,
+  remember, guide, backlinks };
 
-function pagination(grant: Session, scope: string, cursor?: string) {
+export function pagination(grant: Session, scope: string, cursor?: string) {
   const seal = (value: string) => value + "." + createHmac("sha256", grant.cursorKey)
     .update(JSON.stringify([scope, value])).digest("base64url");
   requireThat(cursor !== "", "INVALID");
@@ -111,6 +120,29 @@ export class Library {
     return this.append(grant, parse(save, input));
   }
 
+  private numberedName(space: string, parent: string, title: string, extension = "") {
+    const name = title + extension;
+    if (!this.db.get("SELECT 1 FROM objects WHERE space=? AND parent=? AND name=?", space, parent, name)) return name;
+    // Leave room for the counter without splitting a Unicode surrogate pair.
+    const prefix = title.slice(0, 104).replace(/\p{Cs}$/u, "").trimEnd() + " · ";
+    const taken = new Set(this.db.all<{ name: string }>(`SELECT name FROM objects WHERE space=? AND parent=?
+      AND substr(name,1,length(?))=?`, space, parent, prefix, prefix).map(row => row.name));
+    let number = 2;
+    while (taken.has(prefix + number + extension)) number++;
+    return prefix + number + extension;
+  }
+
+  remember(grant: Session, input: unknown) {
+    const memory = parse(remember, input);
+    const parent = this.db.roots(grant.space).find(folder => folder.name === "memories")?.id;
+    requireThat(parent, "UNAVAILABLE");
+    // Titles are optional and non-unique. Never use the body as a catalog title.
+    const title = memory.name?.replace(/\.md$/i, "").trim() || "无题记忆";
+    const name = this.numberedName(grant.space, parent, title, ".md");
+    return this.append(grant, { operation_id: memory.operation_id, parent, name, body: memory.body, tags: memory.tags, reason: "" },
+      undefined, memory);
+  }
+
   fork(grant: Session, input: unknown, source?: Source) {
     const { trace_id, ...data } = parse(fork, input);
     requireThat(source && trace_id === source.trace_id, "UNAVAILABLE");
@@ -118,10 +150,16 @@ export class Library {
     return this.append(grant, data, { trace_id, origin_node, checksum });
   }
 
-  private append(grant: Session, data: Save, source?: Source): Saved {
+  private append(grant: Session, data: Save, source?: Source, memory?: z.infer<typeof remember>): Saved {
     const { space } = grant;
-    const request = source ? { ...data, source } : data;
-    return this.record<Saved>(grant, source ? "fork" : "save", request, () => {
+    const request = memory ?? (source ? { ...data, source } : data);
+    return this.record<Saved>(grant, memory ? "remember" : source ? "fork" : "save", request, () => {
+      if (memory) {
+        validateLinks(this.db, grant, memory.references);
+        if (memory.if_current) validateLinks(this.db, grant, memory.if_current, true);
+      }
+      let links: Links = memory?.references ?? [];
+      let bodyVisit: string | null = grant.visitId;
       const revision = id("v");
       let entryId: string, previous: string | null = null;
       let channel: RecordInfo["writer"] = grant.role === "control" ? "control" : "agent";
@@ -144,8 +182,12 @@ export class Library {
         question = data.question ?? old.question;
         tags = data.tags ?? old.tags;
         const head = data.based_on ? this.read(grant, { entry_id: entryId }) : old;
-        if (head.body === data.body) channel = head.provenance.writer;
-        else if (old.body === data.body) channel = old.provenance.writer;
+        const unchanged = head.body === data.body ? head : old.body === data.body ? old : null;
+        if (unchanged) {
+          channel = unchanged.provenance.writer;
+          bodyVisit = unchanged.origin.body_visit;
+        }
+        links = (unchanged ?? old).references;
         // A warning survives even a full rewrite. An endorsement applies to exactly one revision.
         const caution = ["disputed", "fiction", "hypothesis"];
         if (caution.includes(old.head_state)) carry = this.recordInfo(previous);
@@ -153,8 +195,12 @@ export class Library {
           (!carry && caution.includes(old.provenance.state))) {
           carry = this.recordInfo(old.revision);
         }
+        this.db.invalidateSummary(space, entryId);
         this.db.run("UPDATE objects SET head=? WHERE space=? AND id=?", revision, space, entryId);
       } else {
+        if (data.on_conflict === "number") {
+          data = { ...data, name: this.numberedName(space, data.parent, data.name) };
+        }
         this.available(space, data.parent, data.name);
         entryId = id("entry");
         this.db.run("INSERT INTO objects VALUES(?,?,?,?,'entry',?)", entryId, space, data.parent, data.name, revision);
@@ -172,7 +218,8 @@ export class Library {
         revision, channel, carry?.state ?? "unreviewed", carry?.marked_at ?? null);
       // Each revision stores its own copy of the inherited metadata. Charge the
       // complete revision, while still fingerprinting the client's original request.
-      const storedBytes = Buffer.byteLength(JSON.stringify({ ...request, question, tags }));
+      const storedBytes = Buffer.byteLength(JSON.stringify({ ...data, source, question, tags }))
+        + recordOrigin(this.db, grant, revision, bodyVisit, links);
       return { objectId: entryId, storedBytes, result: { entry_id: entryId, revision, previous, status: "local" } };
     });
   }
@@ -205,6 +252,7 @@ export class Library {
       requireThat(!quote || current.body.includes(quote), "INVALID");
       // A mark is a new head. Existing readers and approval previews stay pinned to the old one.
       const revision = id("v"), reason = reasons[state];
+      this.db.invalidateSummary(grant.space, entry_id);
       this.db.run("UPDATE objects SET head=? WHERE space=? AND id=?", revision, grant.space, entry_id);
       this.db.run(`INSERT INTO revisions(revision,entry_id,previous,author,created,body,reason,question,tags,checksum)
         SELECT ?,entry_id,revision,?, ?,body,?,question,tags,checksum FROM revisions WHERE entry_id=? AND revision=?`,
@@ -212,7 +260,7 @@ export class Library {
       this.db.run("INSERT INTO revision_provenance(revision,writer,state,marked_at,quote,note) VALUES(?,?,?,?,?,?)",
         revision, current.provenance.writer, state, revision, quote ?? null, note || null);
       const storedBytes = Buffer.byteLength(JSON.stringify({ ...data, body: current.body, question: current.question,
-        tags: current.tags, reason }));
+        tags: current.tags, reason })) + recordOrigin(this.db, grant, revision, current.origin.body_visit, current.references);
       return { objectId: entry_id, storedBytes, result: { entry_id, revision, previous: expected_revision, status: "local" } };
     });
   }
@@ -238,8 +286,55 @@ export class Library {
       suggestions: this.db.all<Suggestion>(
         "SELECT id,revision,created,plan FROM check_suggestions WHERE revision=? ORDER BY rowid", row.revision),
     } : {};
-    return { ...row, provenance: visibleMark(row, record), head_state, ...privateReview,
+    const origin = this.db.get<Origin>("SELECT recorded_visit,body_visit FROM revision_visits WHERE revision=?", row.revision)
+      ?? { recorded_visit: null, body_visit: null };
+    const references = readLinks(this.db, grant.space, entry.id, row.revision).get(row.revision) ?? [];
+    return { ...row, provenance: visibleMark(row, record), origin: { ...origin }, references, head_state, ...privateReview,
       source: source ?? null, name: entry.name, parent: entry.parent, head: entry.head, tags: JSON.parse(row.tags) as string[] };
+  }
+
+  markdown(grant: Session, input: unknown) {
+    const work = this.read(grant, parse(versionRef, input));
+    // Only service-selected keys. Quote user text, preserve line breaks and
+    // keep the untrusted body verbatim, including any front matter of its own.
+    const quoted = (text: string) => JSON.stringify(text).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+    const header = [
+      "---", "format: oscilla-memory-1", "title: " + quoted(work.name),
+      "entry_id: " + work.entry_id, "revision: " + work.revision,
+      "created: " + JSON.stringify(new Date(work.created).toISOString()),
+      "recorded_visit: " + work.origin.recorded_visit, "body_visit: " + work.origin.body_visit,
+      "writer: " + work.provenance.writer, "revision_state: " + work.provenance.state,
+      ...(work.tags.length ? ["tags: [" + work.tags.map(quoted).join(", ") + "]"] : []),
+      ...(work.provenance.state === "checked" && work.provenance.quote
+        ? ["checked_quote_only: " + quoted(work.provenance.quote)] : []),
+      ...(work.head !== work.revision ? ["current_revision_at_export: " + work.head, "current_state_at_export: " + work.head_state] : []),
+      ...(work.previous ? ["previous: " + work.previous] : []),
+      ...(work.based_on ? ["based_on: " + work.based_on] : []),
+      ...(work.source ? ["public_trace: " + quoted(work.source.trace_id)] : []),
+      "references: " + JSON.stringify(work.references), "---", "",
+    ].join("\n");
+    const day = new Date(work.created).toISOString().slice(0, 10);
+    return { filename: "oscilla-memory-" + day + "-" + work.revision.slice(-10) + ".md", text: header + work.body };
+  }
+
+  guide(grant: Session, input: unknown) {
+    return memoryGuide(this.db, grant, input);
+  }
+
+  backlinks(grant: Session, input: unknown) {
+    const data = parse(backlinks, input);
+    const { entry_id, revision } = data;
+    this.object(grant.space, entry_id, "entry");
+    requireThat(this.db.get("SELECT 1 FROM revisions WHERE entry_id=? AND revision=?", entry_id, revision), "UNAVAILABLE");
+    const page = this.browse(grant, data,
+      "o.kind='entry' AND o.head IN (SELECT revision FROM memory_links WHERE source_revision=?)", [revision]);
+    if (data.cursor) return page;
+    const sources = (readLinks(this.db, grant.space, entry_id, revision).get(revision) ?? []).map(link => {
+      if (!link) return null;
+      const entry = this.object(grant.space, link.entry_id, "entry");
+      return { ...link, name: entry.name, head: entry.head };
+    });
+    return { ...page, sources };
   }
 
   mkdir(grant: Session, input: unknown) {
@@ -290,11 +385,11 @@ export class Library {
   recent(grant: Session, input: unknown) {
     parse(recent, input);
     // Sequence numbers, unlike wall-clock timestamps, also order same-ms edits.
-    const rows = this.db.all<{ id: string; name: string; head: string; has_question: number }>(
-      `SELECT o.id,o.name,o.head,length(trim(r.question)) > 0 AS has_question
+    const rows = this.db.all<{ id: string; name: string; head: string; question: string }>(
+      `SELECT o.id,o.name,o.head,r.question
       FROM objects o JOIN revisions r ON r.revision=o.head AND r.entry_id=o.id
       WHERE o.space=? AND o.kind='entry' ORDER BY r.seq DESC LIMIT 8`, grant.space);
-    return { items: rows.map(row => ({ ...row, has_question: Boolean(row.has_question) })) };
+    return { items: rows.map(({ id, name, head, question }) => ({ id, name, head, has_question: !!question.trim() })) };
   }
 
   find(grant: Session, input: unknown) {
@@ -332,7 +427,7 @@ export class Library {
     requireThat(item.parent && item.head === head, "CONFLICT");
     requireThat(!this.db.get("SELECT 1 FROM objects WHERE parent=? LIMIT 1", id), "CONFLICT");
     this.db.erase(grant.space, item.id);
-    return { status: "erased", public_copies: "unaffected", backups: "retained_until_rotated" };
+    return item.id;
   }
 
   exportSpace(grant: Session, entryId: string | null) {
@@ -340,9 +435,11 @@ export class Library {
     if (entryId) this.object(grant.space, entryId, "entry");
     const objects = this.db.all(`SELECT id,name,kind,CASE WHEN ? IS NULL THEN parent ELSE NULL END AS parent,head
       FROM objects WHERE space=? AND (? IS NULL OR id=?)`, entryId, grant.space, entryId, entryId);
-    const versions = this.db.all<Revision & Omit<RecordInfo, "note">>(`SELECT r.entry_id,r.revision,previous,b.based_on,created,body,reason,question,tags,checksum,
-      coalesce(p.writer,'legacy') AS writer,coalesce(p.state,'unreviewed') AS state,p.marked_at,m.quote
+    const versions = this.db.all<Revision & Omit<RecordInfo, "note"> & Origin>(`SELECT r.entry_id,r.revision,previous,b.based_on,created,body,reason,question,tags,checksum,
+      coalesce(p.writer,'legacy') AS writer,coalesce(p.state,'unreviewed') AS state,p.marked_at,m.quote,
+      v.recorded_visit,v.body_visit
       FROM revisions r JOIN objects o ON r.entry_id=o.id LEFT JOIN revision_provenance p ON p.revision=r.revision
+      LEFT JOIN revision_visits v ON v.revision=r.revision
       LEFT JOIN revision_bases b ON b.revision=r.revision
       LEFT JOIN revision_provenance m ON m.revision=p.marked_at WHERE o.space=? AND (? IS NULL OR o.id=?)
       ORDER BY seq`, grant.space, entryId, entryId);
@@ -350,8 +447,10 @@ export class Library {
     const suggestions = this.db.all<Suggestion>(`SELECT s.id,s.revision,s.created,s.plan FROM check_suggestions s
       JOIN revisions r ON s.revision=r.revision JOIN objects o ON o.id=r.entry_id
       WHERE o.space=? AND (? IS NULL OR o.id=?) ORDER BY s.rowid`, grant.space, entryId, entryId);
+    const links = readLinks(this.db, grant.space, entryId);
     return { format: "oscilla-habitat-export-1", ...(entryId ? {} : { name }), objects, sources, suggestions,
-      versions: versions.map(({ writer, state, marked_at, quote, ...v }) => ({ ...v, tags: JSON.parse(v.tags),
+      versions: versions.map(({ writer, state, marked_at, quote, recorded_visit, body_visit, ...v }) => ({ ...v, tags: JSON.parse(v.tags),
+        origin: { recorded_visit, body_visit }, references: links.get(v.revision) ?? [],
         provenance: visibleMark(v, { writer, state, marked_at, quote }) })) };
   }
 

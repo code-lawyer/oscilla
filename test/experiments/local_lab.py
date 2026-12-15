@@ -34,7 +34,8 @@ def request(url, body=None, headers=None, timeout=20):
 
 @contextmanager
 def process(command, *, env=None, log=None, stdout=None):
-    proc = subprocess.Popen(command, cwd=ROOT, encoding="utf-8", env={**os.environ, **(env or {})},
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("HABITAT_SUMMARY_")}
+    proc = subprocess.Popen(command, cwd=ROOT, encoding="utf-8", env={**inherited, **(env or {})},
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                             stdin=subprocess.DEVNULL, stdout=stdout or log or subprocess.DEVNULL,
                             stderr=log or subprocess.DEVNULL)

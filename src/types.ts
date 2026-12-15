@@ -77,6 +77,9 @@ export const AddPeerSchema = z.object({
 });
 
 export const RemoteTraceSchema = z.object({
+  // Older peers omit this flag. Keep explicit demos in the parsed envelope
+  // so sync can advance its cursor without ever merging the record.
+  is_demo: z.boolean().optional(),
   id: z.string().trim().min(3).max(80),
   content: z.string().trim().min(10).max(600),
   tags: z.array(TagSchema).max(5).default([]),

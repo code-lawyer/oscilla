@@ -1,10 +1,31 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { chmodSync, linkSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import fs, { chmodSync, linkSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Habitat } from "../src/habitat/service.js";
+import { identity, visit } from "./habitat-fixture.js";
+
+test("a new private home can be retried after a low-space refusal, without losing a later visit", t => {
+  const folder = mkdtempSync(join(tmpdir(), "oscilla-storage-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const home = join(folder, "private");
+  const stat = fs.statfsSync;
+  const low = () => t.mock.method(fs, "statfsSync", () => ({ ...stat(folder), bavail: 1 }));
+  const first = low();
+  assert.throws(() => new Habitat({ home }).close(), /QUOTA/);
+  first.mock.restore();
+  const h = new Habitat({ home });
+  const key = identity();
+  const { space } = visit(h, key);
+  h.close();
+  const again = low();
+  assert.throws(() => new Habitat({ home }).close(), /QUOTA/);
+  again.mock.restore();
+  const resumed = new Habitat({ home });
+  try { assert.equal(visit(resumed, key, space).space, space); } finally { resumed.close(); }
+});
 
 test("startup rejects an additional hard link to the primary before use", t => {
   const folder = mkdtempSync(join(tmpdir(), "oscilla-storage-"));

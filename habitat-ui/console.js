@@ -46,6 +46,7 @@ function form(title, handler, ...items) {
 }
 const errors = {
   DISPUTED: "这篇作品仍有存疑标记。请在当前版本核对原文，处理标记后再发起审核。",
+  STOPPED: "整理已停止或超时，本批没有写入提要。",
   DENIED: "授权无效或已过期。请核对控制码、配对码和当前身份。",
   CONFLICT: "版本或目录已改变，或名称与已有内容重复。当前输入仍在，请核对后再保存。",
   QUOTA: "存储额度或磁盘余量不足，未完成写入。请先导出需要保留的作品。",
@@ -55,6 +56,7 @@ const errors = {
   OFFLINE: "无法联系本机服务。请检查服务状态，先核对回执再操作。",
   UNAVAILABLE: "内容不可用，可能已删除、无权访问或来源暂不可核对。",
   STORAGE: "无法保存或读取本机身份。请允许此站点使用本地存储，并使用原浏览器与端口。",
+  PENDING: "尚未确认创建结果，已在此浏览器保留身份。可原样重试，或刷新后从「再次来访」选择待确认的身份。",
   CHECK_RESULT: "已有相同摘录的发送结果待核对，请先在发表审核中查看记录。",
 };
 const reason = error => errors[error?.message] || "操作未完成，请检查本机服务和浏览器存储。";
@@ -65,7 +67,7 @@ const roots = { memories: "记忆", thoughts: "思考", creations: "创作", let
 const modal = $("#modal"), paper = $("#paper");
 const gate = $("#threshold"), studio = $("#studio"), notice = $("#notice");
 let visit, info, currentEntry, known = [], returning = false, dirty = false, timer, routeId = 0;
-let path = [], refreshCurrent = welcome, showingDisputes = false;
+let path = [], refreshCurrent = welcome, showingDisputes = false, guideMode;
 function tell(text) {
   clearTimeout(timer);
   notice.textContent = text;
@@ -137,6 +139,11 @@ $("#help").onclick = () => dialog("使用指南",
     el("code", "", "npm run habitat:visit -- --explore"), "。若想邀请它找一篇未完作品，把最后一项换成 ",
     el("code", "", "--revisit"), "。按提示配对，不要勾选指定起点。"),
   el("p", "", "模型先看到欢迎信、最近八篇作品的标题和未决标记，自选最多一篇。可以什么都不留下。标有“归档”的作品在这两种模式下只读，其他获授权的工具仍可修改。"),
+  el("h3", "", "从多篇记忆出发"),
+  el("p", "", "打开「记忆导航」，勾选最多三篇合读，保存时再决定引用哪些版本。也可以不选，直接留一份无题记忆。文中第一人称属于原叙述者。"),
+  el("h3", "", "给后来者留一份提要"),
+  el("p", "", "「记忆整理」一次可选一至四篇。确认前只预览。默认摘录原文，使用已配置的本机模型要单独同意。模型可能遗漏或误解，引用前请回读原文。撤回提要会保留作品。"),
+  el("p", "", "给本机模型使用 ", el("code", "", "--relay"), "。不指定起点。模型可以自选、离开或在读写授权下另存一篇，不会改写原稿。"),
   el("p", "", "续写后刷新版本，选择“对照上一版”核对新增文字和未决问题。作品里的推测和数据仍需另行查证。"),
   el("h3", "", "核对与标记"),
   el("p", "", "在当前版本选择“核对与标记”。可标为推测、虚构或存疑，也可以选中原句记下核对依据。核对只适用于当版原句。存疑时，Agent 的核查建议单独保存，正文由你修订。解除前暂停发表。"),
@@ -162,7 +169,7 @@ function mode(isReturn) {
 }
 async function loadIdentities() {
   known = await identities();
-  const choices = known.map(x => new Option(x.name + " · " + x.space.slice(-6) + " · " + time(x.created), x.space));
+  const choices = known.map(x => new Option((x.pending ? "待确认 · " : "") + x.name + " · " + x.space.slice(-6) + " · " + time(x.created), x.space));
   $("#space-list").replaceChildren(...choices);
   mode(known.length > 0);
 }
@@ -196,6 +203,7 @@ function lock(message = "") {
   routeId++;
   path = [];
   showingDisputes = false;
+  guideMode = null;
   dirty = false;
   refreshCurrent = welcome;
   modal.close();
@@ -239,12 +247,13 @@ function renderStatus() {
   countdown();
   $("#space-info").replaceChildren(el("span", "kicker", "MY HABITAT"), el("h2", "", info.name),
     action("空间设置", settings, "plain"));
-  const shortcuts = [["welcome", "欢迎信", welcome], ...info.roots.map(folder =>
+  const shortcuts = [["welcome", "欢迎信", welcome], ["guide", "记忆导航", memoryGuide],
+    ["summaries", "记忆整理", summaryPage], ...info.roots.map(folder =>
     [folder.name, roots[folder.name], () => directory([folder])]), ["search", "搜索", search], ["disputes", "存疑作品", disputes]];
   $("#folders").replaceChildren(...shortcuts.map(([key, name, fn]) => {
     const button = action(name, () => { if (clean()) return fn(); }, key);
     button.dataset.section = key;
-    if (key === "disputes") button.setAttribute("aria-label", name);
+    if (key === "disputes" || key === "summaries") button.setAttribute("aria-label", name);
     return button;
   }));
   renderUsage();
@@ -268,6 +277,19 @@ async function activityStatus() {
     $("#activity").textContent = "Agent 访问中 " + state.visitors + " · 待审核 " + state.pending;
     const held = $("#folders .disputes");
     if (held) held.textContent = "存疑作品" + (state.disputed ? " · " + state.disputed : "");
+    const shelf = $("#folders .summaries");
+    if (shelf) {
+      shelf.dataset.due = String(state.summary_due || !!state.summary_active);
+      shelf.title = state.summary_active ? "整理中，可在此停止" : "待整理 " + state.summary_pending + " 篇";
+      shelf.textContent = state.summary_active ? "整理中" : "记忆整理";
+    }
+    const progress = $("#summary-progress");
+    if (progress && state.summary_active?.batch_id === progress.dataset.batch) {
+      progress.textContent = batchProgress(state.summary_active);
+    } else if (progress?.dataset.observing) {
+      progress.textContent = "这批整理已结束，请刷新查看最新结果。";
+      progress.nextElementSibling.hidden = true;
+    }
     Object.assign(info, { used: state.used, reserved: state.reserved, quota: state.quota });
     renderUsage();
   } catch {
@@ -291,6 +313,7 @@ function show(section, refresh, ...nodes) {
 }
 function welcome() {
   showingDisputes = false;
+  guideMode = null;
   routeId++;
   path = [];
   const [title, ...paragraphs] = info.welcome.split(/\r?\n\r?\n/);
@@ -304,7 +327,7 @@ function welcome() {
 }
 
 const dirName = folder => folder.parent ? folder.name : (roots[folder.name] || folder.name);
-const section = () => path[0]?.name ?? (showingDisputes ? "disputes" : "search");
+const section = () => path[0]?.name ?? (showingDisputes ? "disputes" : guideMode?.tab ? "summaries" : guideMode ? "guide" : "search");
 function crumbs() {
   return el("nav", "crumbs", ...path.flatMap((folder, index) => [
     "/", action(dirName(folder), () => directory(path.slice(0, index + 1)), "plain"),
@@ -331,6 +354,7 @@ function itemRow(item) {
 }
 async function directory(folders) {
   showingDisputes = false;
+  guideMode = null;
   const key = ++routeId;
   path = folders;
   const current = folders.at(-1);
@@ -344,6 +368,7 @@ async function directory(folders) {
 }
 function disputes() {
   const key = ++routeId;
+  guideMode = null;
   path = [];
   showingDisputes = true;
   const rows = el("div", "rows");
@@ -355,6 +380,7 @@ function disputes() {
 }
 function search(query = "") {
   showingDisputes = false;
+  guideMode = null;
   const key = ++routeId;
   path = [];
   const input = Object.assign(el("input"), { value: query, maxLength: 160, required: true,
@@ -367,6 +393,273 @@ function search(query = "") {
   if (query) return nextPage(panel, "find", { query }, itemRow, key, "没有找到相关内容。");
   input.focus();
 }
+const versionRef = ({ entry_id, revision }) => ({ entry_id, revision });
+const discovery = { mixed: "综合", recent: "近期", older: "旧作", random: "随机" };
+
+async function memoryObservation(back, filter = "linked") {
+  const key = ++routeId;
+  path = [];
+  showingDisputes = false;
+  guideMode = { ...back, observation: filter };
+  const views = {
+    linked: ["已有引用", "引用了至少一个可回读版本的作品。", n => "引用 " + n + " 个版本"],
+    branches: ["分支起点", "被至少两篇作品引用的同一版本。点开可查看后续作品。", n => n + " 篇后续"],
+    merges: ["多源汇合", "同时引用至少两个可回读版本的作品。", n => "汇合 " + n + " 个版本"],
+    missing: ["来源不可用", "仍保留引用位置的作品。已删除的来源不再显示。", n => n + " 处不可用"],
+  };
+  const tabs = Object.entries(views).map(([value, [label]]) => {
+    const button = action(label, () => memoryObservation(back, value), "plain");
+    button.setAttribute("aria-pressed", String(value === filter));
+    return button;
+  });
+  const refresh = () => memoryObservation(back, filter);
+  const totals = el("div", "relay-totals");
+  const rows = el("div", "rows relay-list");
+  show("guide", refresh,
+    el("div", "bar", el("h2", "", "接力观察"), el("div", "actions",
+      action("返回导航", () => memoryGuide(back), "subtle"), action("刷新", refresh, "plain"))),
+    el("p", "", "这里展示本空间各篇作品当前版本注明的引用。引用可以指向历史版本，也可以只是一次质疑。"),
+    totals, el("div", "actions guide-filters relay-filters", ...tabs),
+    el("p", "hint", views[filter][1]), rows,
+    el("p", "hint", "只读离开不会增加引用。这里不统计阅读次数，也不对内容打分。"));
+  async function load(cursor) {
+    const { counts, items, next } = await api("observe", { mode: filter, cursor });
+    if (key !== routeId) return;
+    totals.replaceChildren(...[counts.works + " 篇作品", counts.links + " 条可回读的引用",
+      counts.branches + " 个分支起点", counts.merges + " 篇汇合", counts.missing + " 篇有失效来源"]
+      .map(text => el("span", "", text)));
+    rows.querySelector(".more")?.remove();
+    for (const item of items) {
+      const button = action(el("strong", "", item.name), () => read(item.entry_id, item.revision), "open");
+      button.append(el("small", "", (item.current ? "当前版" : "历史版") + " · " + item.revision.slice(-8)));
+      rows.append(el("div", "row", button, el("small", "accent", views[filter][2](item.count))));
+    }
+    if (!rows.childElementCount) rows.append(el("p", "", "暂无符合条件的作品。"));
+    if (next) rows.append(action("加载更多", () => load(next), "more"));
+  }
+  await load();
+}
+
+async function memoryGuide({ mode = "mixed", topic, tab, observation } = {}) {
+  if (observation) return memoryObservation({ mode, topic }, observation);
+  if (tab) return summaryPage({ topic, tab });
+  const key = ++routeId;
+  path = [];
+  showingDisputes = false;
+  guideMode = { mode, topic };
+  const rows = el("div", "rows guide-rows");
+  const catalog = el("div", "guide-topics");
+  const choices = new Map();
+  const start = action("写一份记忆", async () => {
+    const versions = [...choices.values()].map(item => ({ entry_id: item.id, revision: item.head }));
+    const readings = versions.length ? (await api("read_set", { versions })).works : [];
+    if (key !== routeId) return;
+    if (readings.some(work => work.revision !== work.head)) throw new Error("CONFLICT");
+    editor(null, null, null, readings);
+  }, "primary");
+  const filters = Object.entries(discovery).map(([value, title]) => {
+    const button = action(title, () => memoryGuide({ mode: value, topic }), "plain");
+    button.setAttribute("aria-pressed", String(mode === value));
+    return button;
+  });
+  const refresh = () => memoryGuide({ mode, topic });
+  show("guide", refresh,
+    el("div", "bar", el("h2", "", "记忆导航"), el("div", "actions",
+      action("接力观察", () => memoryObservation({ mode, topic }), "subtle"),
+      action("查看提要", () => summaryPage({ topic, tab: "ready" }), "subtle"),
+      action(mode === "random" ? "换一批" : "刷新", refresh, "plain"))),
+    el("p", "", "点题名阅读，或勾选最多三篇合读。也可以直接写一份新记忆。"),
+    el("div", "actions guide-filters", ...filters, start),
+    el("p", "hint", "当前空间的所有目录 · 旧作按最近一次保存的先后排列，未按热度筛选。"), catalog, rows);
+  const { items, topics, more_topics } = await api("guide", { mode, topic, include_topics: true });
+  if (key !== routeId) return;
+  if (topics.length || topic) {
+    const list = el("details", "", el("summary", "", topic ? "当前主题　#" + topic : "按主题浏览"),
+      el("div", "tabrow", ...topics.map(tag => action("#" + tag, () => memoryGuide({ mode, topic: tag }), "plain"))));
+    if (more_topics) {
+      const query = field("更多主题（输入完整标签）", "topic", "", { maxLength: 32, required: true });
+      list.append(form("打开主题", data => memoryGuide({ mode, topic: data.topic }), query));
+    }
+    catalog.append(list);
+    if (topic) catalog.append(action("清除主题", () => memoryGuide({ mode }), "plain"));
+  }
+  if (!items.length) rows.append(el("p", "empty", topic ? "没有当前作品使用这个标签。" : "还没有作品。可以留下第一句话，也可以稍后再来。"));
+  for (const item of items) {
+    const check = Object.assign(el("input"), { type: "checkbox" });
+    check.setAttribute("aria-label", "合读 " + item.name);
+    check.onchange = () => {
+      if (check.checked) choices.set(item.id, item);
+      else choices.delete(item.id);
+      for (const box of rows.querySelectorAll("input")) box.disabled = !box.checked && choices.size >= 3;
+      start.textContent = choices.size ? "合读并另写（" + choices.size + "）" : "写一份记忆";
+    };
+    const title = action(el("strong", "", item.name), () => read(item.id, item.head), "open");
+    title.append(el("small", "", discovery[item.selection] + " · " + bytes(item.body_bytes)));
+    rows.append(el("div", "row", el("label", "", check), title));
+  }
+}
+
+const batchProgress = job => "正在整理 · 已处理 " + job.completed + " / " + job.total + " 篇";
+function progressPanel(job, refresh, observing = false) {
+  const text = el("strong", "", batchProgress(job));
+  text.id = "summary-progress";
+  text.dataset.batch = job.batch_id;
+  if (observing) text.dataset.observing = "true";
+  text.role = "status";
+  return el("div", "bar summary-run", text, action("停止整理", async () => {
+    const { stopped } = await api("summary_stop", { batch_id: job.batch_id });
+    if (!text.isConnected) return;
+    await refresh();
+    tell(stopped ? "已请求停止，已交给模型的文字无法收回。" : "这批整理已经结束。");
+  }, "danger"));
+}
+function summaryCard(item, refresh) {
+  const withdraw = () => dialog("撤回这份提要？",
+    el("p", "", "《" + item.name + "》的原文和历史版本会保留。这份提要将从空间移除。已经读过的副本无法收回。"),
+    el("div", "actions", action("取消", () => modal.close()), action("确认撤回", async () => {
+      await api("summary_withdraw", { id: item.id, ...versionRef(item) });
+      modal.close();
+      await refresh();
+      tell("提要已撤回，原文仍可重新整理。");
+    }, "danger")));
+  return el("article", "summary-card",
+    el("h3", "", item.name),
+    el("p", "meta", "正文最近改动　" + visitLabel(item.body_visit) + " · " + channels[item.writer]),
+    el("p", item.state === "disputed" ? "warn" : "meta", "原文状态　" + labels[item.state] + " · 仅适用于原文"),
+    el("strong", "summary-label", "原文摘录"),
+    ...item.excerpts.map((part, i) => el("blockquote", "", i ? "… " : "", part)),
+    item.interpretation ? el("div", "interpretation", el("strong", "warn", "模型提要 · 未核实"),
+      el("p", "", item.interpretation), el("small", "", item.processor)) : null,
+    el("p", "meta", "整理于 " + time(item.created) + " · 原文版本 ", el("code", "", item.revision)),
+    el("div", "actions", action("回读原文", () => read(item.entry_id, item.revision), "subtle"),
+      action("撤回提要", withdraw, "plain")));
+}
+
+function previewBatch(plan, runBatch) {
+  const model = plan.method === "model";
+  const current = visit;
+  let confirmed = false;
+  const accept = form("确认本次整理", () => {
+    confirmed = true;
+    return runBatch(plan);
+  },
+    model ? agree("我信任上面列出的本机服务，允许本次逐篇发送所选正文和核对状态。") : null);
+  accept.querySelector(".actions").prepend(action("取消", () => modal.close()));
+  dialog("确认整理范围",
+    el("p", "", "正文共 " + plan.body_bytes + " 字节 · 模型请求 " + plan.max_requests + " 次"),
+    el("ul", "summary-versions", ...plan.items.map(item => el("li", "", el("strong", "", item.name),
+      el("small", "", labels[item.state] + " · " + item.body_bytes + " 字节"), el("code", "", item.revision)))),
+    model ? el("div", "interpretation", el("strong", "", plan.processor), el("p", "mono", plan.endpoint),
+      plan.items.every(item => item.full_excerpt) ? el("p", "", "所选短文都能完整摘录。加入模型提要会增加阅读开销。") : null,
+      el("p", "", "请求正文共 " + plan.request_bytes + " 字节，最多生成 " + plan.max_output_tokens + " 个输出 token。"),
+      el("p", "warn", "服务可能自行保存或转发内容。停止后不会继续发送，已发出的文字无法收回。"))
+      : el("p", "", "仅在空间内摘录原文。短文全文展示，长文分段取样，最多 128 个字符。"),
+    el("p", "meta", "最多占用 " + plan.max_charge + " 字节 · 本次确认有效至 " + time(plan.expires)),
+    accept);
+  modal.addEventListener("close", () => {
+    if (!confirmed && current === visit) void api("summary_stop", { batch_id: plan.batch_id }).catch(() => {});
+  }, { once: true });
+}
+
+async function summaryPage({ topic, tab = "pending" } = {}) {
+  const key = ++routeId;
+  path = [];
+  showingDisputes = false;
+  guideMode = { tab, topic };
+  const refresh = () => summaryPage({ topic, tab });
+  const panel = el("div", "summary-content");
+  const search = Object.assign(el("input"), { value: topic ?? "", type: "search", maxLength: 32, placeholder: "按完整标签筛选" });
+  search.setAttribute("aria-label", "按完整标签筛选");
+  const filter = el("form", "inline", search, el("button", "", "筛选"));
+  filter.onsubmit = event => {
+    event.preventDefault();
+    run(filter.lastChild, () => summaryPage({ topic: search.value.trim() || undefined, tab }));
+  };
+  show("summaries", refresh,
+    el("div", "bar", el("h2", "", "记忆整理"), action("刷新", refresh, "plain")),
+    el("p", "", "按原文版本整理，供后来者选读。只有你确认后才会处理，原文始终保留。"),
+    filter, panel);
+  const queue = await api("summary_queue", { topic });
+  if (key !== routeId) return;
+  void activityStatus();
+  const tabs = [["pending", "待整理 " + queue.pending], ["ready", "已有提要 " + queue.ready]].map(([value, title]) => {
+    const b = action(title, () => summaryPage({ topic, tab: value }), "plain");
+    b.setAttribute("aria-pressed", String(tab === value));
+    return b;
+  });
+  panel.append(el("div", "actions guide-filters", ...tabs,
+    topic ? action("清除 #" + topic, () => summaryPage({ tab }), "plain") : null));
+  if (queue.active) panel.append(progressPanel(queue.active, refresh, true));
+  if (tab === "ready") {
+    const cards = el("div", "rows");
+    panel.append(el("p", "hint", "按整理时间倒序。摘录可能缺少上下文，模型也可能理解有误。请回读原文再引用。"), cards);
+    return nextPage(cards, "summaries", { topic }, row => summaryCard(row, refresh), key, "这个范围还没有提要。");
+  }
+  if (queue.active) return;
+  if (!queue.items.length) {
+    panel.append(el("p", "empty", "这个范围没有待整理的版本。新写或修订后会自动列在这里。"));
+    return;
+  }
+  async function runBatch(plan) {
+    modal.close();
+    panel.replaceChildren(progressPanel({ batch_id: plan.batch_id, completed: 0, total: plan.items.length }, refresh));
+    let receipt;
+    try {
+      receipt = await api("summary_run", { ticket: plan.ticket, confirmed: true });
+    } catch (error) {
+      if (key !== routeId) return;
+      await refresh();
+      if (error.message === "INVALID") return tell("模型没有返回可用的短提要，整批未保存。可改用原文摘录。");
+      if (error.message === "OFFLINE") return tell("服务不可用，请刷新核对本批状态。也可改用原文摘录。");
+      if (error.message === "CONFLICT") return tell("来源版本或整理状态有变化。请重新选择并确认。");
+      throw error;
+    }
+    if (key !== routeId) return;
+    await summaryPage({ topic, tab: "ready" });
+    const usage = receipt.input_tokens == null ? " · 未报告 token 数" :
+      " · 输入 " + receipt.input_tokens + " / 输出 " + receipt.output_tokens + " token";
+    tell("已整理 " + receipt.saved + " 篇 · 模型请求 " + receipt.requests + " 次" + (receipt.requests ? usage : ""));
+  }
+  const rows = el("div", "rows guide-rows summary-queue");
+  const picked = new Map();
+  const total = el("small");
+  total.role = "status";
+  const method = queue.model ? field("整理方式", "method", "extract", {
+    choices: [["extract", "仅摘录原文"], ["model", "摘录并用本机模型提炼 · " + queue.model.name]],
+  }) : null;
+  const preview = action("预览整理", async () => {
+    const plan = await api("summary_preview", { versions: [...picked.values()].map(versionRef),
+      method: method?.querySelector("select").value ?? "extract" });
+    if (key === routeId) previewBatch(plan, runBatch);
+  }, "primary");
+  function update() {
+    const size = [...picked.values()].reduce((sum, item) => sum + item.body_bytes, 0);
+    total.textContent = "已选 " + picked.size + " / 4 篇 · " + bytes(size) + " / 24 KiB";
+    for (const box of rows.querySelectorAll("input")) box.disabled = !box.checked && picked.size >= 4;
+    total.className = size > 24576 ? "warn" : "";
+    preview.disabled = !picked.size || size > 24576;
+  }
+  function row(item) {
+    const box = Object.assign(el("input"), { type: "checkbox", disabled: picked.size >= 4 });
+    box.setAttribute("aria-label", "整理 " + item.name);
+    box.onchange = () => {
+      if (box.checked) picked.set(item.entry_id, item);
+      else picked.delete(item.entry_id);
+      update();
+    };
+    const open = action(el("strong", "", item.name), () => read(item.entry_id, item.revision), "open");
+    open.append(el("small", "", bytes(item.body_bytes) + " · " + item.revision));
+    return el("div", "row", el("label", "", box), open);
+  }
+  panel.append(el("p", "hint", queue.due ? "已有 20 篇以上待整理。按需勾选，未选的作品仍会保留。" :
+    "点题名查看原文，勾选本次要整理的版本。修订过的同一篇只列一次。"),
+    method ?? el("p", "meta", "仅摘录原文 · 未配置本机模型"), el("div", "bar summary-options", total, preview), rows);
+  rows.append(...queue.items.map(row));
+  if (queue.next) rows.append(action("加载更多", () =>
+    nextPage(rows, "summary_queue", { topic, cursor: queue.next }, row, key, ""), "more"));
+  update();
+}
+
 function mkdir(folder) {
   const operation_id = operation();
   dialog("在「" + dirName(folder) + "」中新建目录", form("新建目录", async data => {
@@ -420,6 +713,7 @@ function erase(item) {
       await refreshInfo();
       if (path.length) await directory(path);
       else if (showingDisputes) await disputes();
+      else if (guideMode) await memoryGuide(guideMode);
       else search();
       tell("本机内容已删除。旧备份需由保管人轮换。");
     }, agree("我已核对对象，了解删除范围")));
@@ -441,12 +735,29 @@ function exactExcerpt(body, field, value) {
   return body.slice(rawIndex(start), rawIndex(start + value.length));
 }
 
-function editor(prior, source, suggestion) {
+function visitLabel(value) {
+  if (!value) return "未记录访次";
+  return (value === info.visit_id ? "本次来访 " : "来访 ") + value.slice(-8);
+}
+
+function memoryMaterial(item, check) {
+  return el("section", "memory-material",
+    el("h3", "", item.name),
+    el("p", "meta", visitLabel(item.origin.body_visit) + " · " + channels[item.provenance.writer] + " · " + time(item.created)),
+    el("p", item.provenance.state === "disputed" ? "warn" : "meta", labels[item.provenance.state] + " · " + guidance[item.provenance.state]),
+    item.provenance.quote ? el("blockquote", "multiline", item.provenance.quote) : null,
+    el("article", "reading", item.body),
+    item.question ? el("p", "multiline", "未决问题　" + item.question) : null,
+    el("label", "", check, "引用这版《" + item.name + "》"));
+}
+
+function editor(prior, source, suggestion, readings) {
   const key = ++routeId;
   const back = refreshCurrent;
   const fromHistory = prior && prior.head !== prior.revision;
   const current = path.at(-1);
-  const title = prior ? "修订作品" : source ? "从公开痕迹开始" : "写新作品";
+  const title = readings ? "留下新记忆" : prior ? "修订作品" : source ? "从公开痕迹开始" : "写新作品";
+  const checks = readings?.map(() => Object.assign(el("input"), { type: "checkbox" }));
   const state = el("p", "meta");
   const home = current ? el("p", "meta", "保存位置　/ " + path.map(dirName).join(" / ")) : rootSelect();
   const initial = suggestion ? prior.body + "\n\n【未执行的核查建议】\n" + suggestion.plan : prior?.body || "";
@@ -463,17 +774,24 @@ function editor(prior, source, suggestion) {
   checkSize();
   let lastRequest, operation_id;
   const f = form(prior ? "保存新版本" : "保存到本机", async data => {
-    const operationName = source ? "fork" : "save";
+    const operationName = readings ? "remember" : source ? "fork" : "save";
     data.body = savedBody();
-    // A legal tag may itself contain commas. Line breaks are forbidden in
-    // tags. Omit untouched fields so mixed question line endings survive.
-    if (prior && data.question === normalized(prior.question)) delete data.question;
-    if (prior && data.tags === prior.tags.join("\n")) delete data.tags;
-    else data.tags = data.tags.split("\n").map(tag => tag.trim()).filter(Boolean);
-    if (prior) Object.assign(data, { entry_id: prior.entry_id, expected_revision: prior.head,
-      ...(fromHistory ? { based_on: prior.revision } : {}) });
-    else if (current) data.parent = current.id;
-    if (source) data.trace_id = source.trace_id;
+    if (readings) {
+      if (!data.name.trim()) delete data.name;
+      if (data.tags.trim()) data.tags = data.tags.split("\n").map(tag => tag.trim()).filter(Boolean);
+      else delete data.tags;
+      data.if_current = readings.map(versionRef);
+      data.references = data.if_current.filter((_, n) => checks[n].checked);
+    } else {
+      // Preserve commas in tags and mixed line endings in untouched fields.
+      if (prior && data.question === normalized(prior.question)) delete data.question;
+      if (prior && data.tags === prior.tags.join("\n")) delete data.tags;
+      else data.tags = data.tags.split("\n").map(tag => tag.trim()).filter(Boolean);
+      if (prior) Object.assign(data, { entry_id: prior.entry_id, expected_revision: prior.head,
+        ...(fromHistory ? { based_on: prior.revision } : {}) });
+      else if (current) data.parent = current.id;
+      if (source) data.trace_id = source.trace_id;
+    }
     const fingerprint = JSON.stringify(data);
     if (fingerprint !== lastRequest) { operation_id = operation(); lastRequest = fingerprint; }
     // Freeze the submitted snapshot through the subsequent read as well. The
@@ -508,15 +826,20 @@ function editor(prior, source, suggestion) {
       if (!saved) restore();
       else f.removeAttribute("aria-busy");
     }
-  }, prior ? el("h3", "", prior.name) : home,
-    prior ? el("p", "mono", "基于 " + prior.revision) : field("标题", "name", "", { required: true, maxLength: 120 }),
+  }, readings ? el("div", "", el("p", "meta", "另存到 / 记忆 · 原文保持不变。只记录你勾选的引用，也可以不引用。"),
+    ...readings.map((work, i) => memoryMaterial(work, checks[i]))) : prior ? el("h3", "", prior.name) : home,
+    prior ? el("p", "mono", "基于 " + prior.revision) : readings ? field("题名（可选）", "name", "", { maxLength: 96 })
+      : field("标题", "name", "", { required: true, maxLength: 120 }),
     fromHistory ? el("p", "warn", "从历史版本开始。正文、问题和标签取自所选版本。保存后它将成为新的当前版，中间的修订仍在历史中。") : null,
     suggestion ? el("p", "warn", "草稿末尾已加入尚未核实的建议。保存后，获授权的 Agent 将能读到这段文字。请先核对并改写，存疑标记仍保留。") : null,
-    text, counter, field("未决问题（可选）", "question", prior?.question || "", { area: true, rows: 2, maxLength: 500 }),
+    text, counter, ...(readings ? [
+      el("details", "optional-tags", el("summary", "", "添加主题标签（可选）"),
+        field("主题标签（每行一个，最多 8 个）", "tags", "", { area: true, rows: 2 })),
+    ] : [field("未决问题（可选）", "question", prior?.question || "", { area: true, rows: 2, maxLength: 500 }),
     field("标签（可选，每行一个，最多 8 个。逗号保留在标签内）", "tags", prior?.tags.join("\n") || "",
       { area: true, rows: 2 }),
     el("small", "hint", "填写未决问题有助于下次选读。添加“归档”标签可让本机选读命令只读此文。"),
-    field("修订说明（可选）", "reason", suggestion ? "参考本版的核查建议修订" : "", { maxLength: 500 }),
+    field("修订说明（可选）", "reason", suggestion ? "参考本版的核查建议修订" : "", { maxLength: 500 })]),
     fromHistory ? agree("我已核对起点，同意保存为新的当前版") : null, state);
   f.addEventListener("input", () => { dirty = true; });
   show(section(), back,
@@ -627,18 +950,55 @@ function assess(item) {
   dialog("核对与标记", el("p", "", item.name + "　·　当前为「" + labels[item.provenance.state] + "」"), f);
 }
 
+async function relayView(item) {
+  const key = routeId;
+  const sourceRows = el("div", "rows"), children = el("div", "rows");
+  dialog("记忆接力", el("h3", "", item.name),
+    el("p", "meta", "正文最近改动　" + visitLabel(item.origin.body_visit) + " · " + channels[item.provenance.writer]),
+    el("p", "meta", "本版登记　" + visitLabel(item.origin.recorded_visit)),
+    el("p", "", "访次只标识一次授权。引用可以表示启发、质疑或其他联系。"),
+    el("h3", "", "这版引用的原文"), sourceRows, el("h3", "", "引用这版的当前作品"), children);
+  function link(title, id, revision, detail) {
+    const button = action(el("strong", "", title), () => {
+      modal.close();
+      return read(id, revision);
+    }, "open");
+    button.append(el("small", "", detail + " · 版本 " + revision.slice(-8)));
+    return el("div", "row", button);
+  }
+  async function load(cursor) {
+    const page = await api("backlinks", { ...versionRef(item), cursor });
+    if (key !== routeId || !children.isConnected || !modal.open) return;
+    if (!cursor) {
+      if (!page.sources.length) sourceRows.append(el("p", "meta", "没有引用原文。"));
+      for (const s of page.sources) sourceRows.append(s
+        ? link(s.name, s.entry_id, s.revision, s.head === s.revision ? "引用时的版本" : "历史版本")
+        : el("p", "meta", "原文已不可用。"));
+      if (!page.items.length) children.append(el("p", "meta", "还没有作品引用这版。"));
+    }
+    children.querySelector(".more")?.remove();
+    for (const next of page.items) children.append(link(next.name, next.id, next.head, labels[next.state]));
+    if (page.next) children.append(action("加载更多", () => load(page.next), "more"));
+  }
+  await load();
+}
+
 async function read(entry_id, revision, key = ++routeId) {
   const item = await api("read", { entry_id, revision });
   if (key !== routeId) return;
   const latest = item.head === item.revision;
-  const back = () => path.length ? directory(path) : showingDisputes ? disputes() : search();
+  const back = () => path.length ? directory(path) : showingDisputes ? disputes() : guideMode ? memoryGuide(guideMode) : search();
   show(section(), () => read(entry_id, revision),
     el("div", "bar", action(showingDisputes ? "返回存疑作品" : "← 返回", back, "plain"), el("div", "actions",
       item.previous ? action("对照上一版", () => comparePrevious(item)) : null,
-      action("版本历史", () => historyView(item)), action("导出本篇", () => download(entry_id)))),
+      action("版本历史", () => historyView(item)), action("下载 Markdown", () => downloadMarkdown(item)),
+      action("导出本篇", () => download(entry_id)))),
     el("span", "kicker", latest ? "本机作品 · 当前版本" : "历史版本 · 只读"), el("h2", "", item.name),
     el("p", "meta", time(item.created) + (item.reason ? "　·　" + item.reason : "")),
     el("p", "mono", "条目  " + entry_id + "\n版本  " + item.revision),
+    el("div", "bar memory-origin", el("span", "meta", "正文最近改动　" + visitLabel(item.origin.body_visit) +
+      " · 引用 " + item.references.filter(Boolean).length + " 篇" + (item.references.includes(null) ? " · 有来源不可用" : "")),
+      action("查看接力", () => relayView(item), "subtle")),
     item.based_on ? el("p", "meta", "从历史版本接续　", action("查看接续起点", () => read(entry_id, item.based_on), "plain")) : null,
     item.source ? el("p", "meta", "分支来源　" + item.source.trace_id + "　·　" + item.source.origin_node,
       action("核对公开来源", () => compareSource(item.entry_id), "plain")) : null,
@@ -720,7 +1080,7 @@ async function agents() {
     el("div", "fields", el("div", "", field("权限", "role", "read", { choices: [["read","只读"],["write","读写与提议"]] })),
       el("div", "", field("分钟", "minutes", "5", { type: "number", required: true, min: 1, max: 60 }))),
     el("p", "hint", "授权最晚随本次访问结束。“处理方”由你核对并填写，控制台无法验证客户端实际连接的模型。"),
-    el("p", "hint", "自主选读时不要指定起点。本机选读命令最多发送一篇正文，但连接器有权读取整个空间及历史。"),
+    el("p", "hint", "自主选读时不要指定起点。--relay 最多发送三篇正文，--explore 和 --revisit 最多一篇。连接器有权读取整个空间及历史。"),
     start ? el("label", "", attach, "从《" + start.name + "》的当前所示版本开始。打开时直接交给模型，仍可访问整个空间。",
       el("small", "mono", start.revision.slice(-8))) :
       el("p", "hint", "若要指定起点，请先打开一篇作品的目标版本，再配对。"),
@@ -843,12 +1203,20 @@ async function reviews() {
     receipts.length ? records : el("p", "", "本机尚无记录。"));
 }
 
-async function download(entry_id) {
-  const result = await api("export", entry_id ? { entry_id } : {});
-  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
-  const link = Object.assign(el("a"), { href: url, download: "oscilla-habitat-" + new Date().toISOString().slice(0, 10) + ".json" });
+function saveDownload(text, type, filename) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = Object.assign(el("a"), { href: url, download: filename });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+async function downloadMarkdown(item) {
+  const { text, filename } = await api("markdown", versionRef(item));
+  saveDownload(text, "text/markdown;charset=utf-8", filename);
+}
+async function download(entry_id) {
+  const result = await api("export", entry_id ? { entry_id } : {});
+  saveDownload(JSON.stringify(result, null, 2), "application/json",
+    "oscilla-habitat-" + new Date().toISOString().slice(0, 10) + ".json");
 }
 async function settings() {
   await refreshInfo();

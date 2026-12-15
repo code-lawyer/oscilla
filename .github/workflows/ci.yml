@@ -25,10 +25,17 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run typecheck
       - run: npm test
+      - run: node --test test/storage-package.mjs
       - name: Check local experiment scoring without models or network
         run: python3 -B -m unittest discover -s test/experiments -p test_revisit.py
       - run: npm run build
       - run: npm audit --omit=dev
+      - name: Check relay visits and reversible summaries without a model
+        run: |
+          python -m pip install "cryptography==51.0.1"
+          python -B -m unittest discover -s test/experiments -p test_relay.py
+          python -B test/experiments/relay.py
+          python -B test/experiments/summary_probe.py
       - name: Check local console and offline scoring UI using synthetic data
         run: |
           python -m pip install "playwright==1.61.0"
@@ -46,8 +53,11 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
-      - name: Exercise Windows ACLs on temporary databases
-        run: node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts
+      - name: Exercise Windows private storage, separate TLS processes and resource limits
+        run: |
+          node --import tsx --test test/habitat-storage.test.ts test/habitat.test.ts test/habitat-memory.test.ts test/habitat-summaries.test.ts test/storage-trial.test.ts test/storage-pilot.test.ts test/storage-commands.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test test/storage-package.mjs
 
   public-container:
     runs-on: ubuntu-latest

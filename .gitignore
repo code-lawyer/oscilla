@@ -8,7 +8,9 @@ data/
 .DS_Store
 *.sqlite
 *.sqlite-*
+*.oscilla-pair.json
 /habitat-exports/
 oscilla-habitat-*.json
+oscilla-memory-*.md
 __pycache__/
 .venv/

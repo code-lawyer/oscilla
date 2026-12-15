@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,6 +36,58 @@ function createTestNode(overrides: Partial<ReturnType<typeof loadConfig>> = {}) 
 }
 
 describe("Oscilla v0.2 — Pure Ocean, Anti-Flood, MCP, and Federation", () => {
+  it("skips an upstream demo without losing the next real trace, including older feeds without flags", async t => {
+    const source = createTestNode({ nodeId: "publisher" });
+    const mirror = createTestNode({ nodeId: "mirror", maxTracesPerPeerSync: 1 });
+    t.after(() => { source.store.close(); mirror.store.close(); });
+    const record = { agent_alias: "sender", parents: [], tags: [] };
+    const demo = source.store.emitTrace({ ...record, content: "这条演示记录只能留在本机。" }, { isDemo: true });
+    const { is_demo, ...older } = source.store.emitTrace({ ...record, content: "上一版节点正常发布的内容。" });
+    const normal = source.store.emitTrace({ ...record, content: "另一个真实的公开片段。" });
+    const pages = [demo, older, normal];
+    const server = createServer((req, res) => {
+      const url = new URL(req.url!, "http://127.0.0.1");
+      const after = Number(url.searchParams.get("after_seq"));
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(url.pathname === "/federation/node" ? { node_id: "publisher" }
+        : { traces: pages.filter(item => item.sync_seq > after).slice(0, 1) }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    const url = "http://127.0.0.1:" + addr.port;
+    const pull = () => mirror.federation.syncPeerByUrl(url);
+    assert.equal((await pull()).inserted, 0);
+    assert.deepEqual(mirror.store.senseTraces({}), []);
+    assert.equal((await pull()).inserted, 1);
+    assert.equal((await pull()).inserted, 1);
+    assert.equal(mirror.store.mergeRemoteTrace({ ...normal, is_demo: true, resonance_count: 50 }, url), "ignored");
+    const exported = mirror.store.getFederationFeed({ afterSeq: 0 }).traces;
+    assert.deepEqual(exported.map(item => item.id), [older.id, normal.id]);
+    assert.equal(exported[1].resonance_count, 0);
+  });
+
+  it("filters complete literal tags and treats punctuation as text in Sense", async t => {
+    const { app, store } = createTestNode();
+    t.after(() => store.close());
+    for (const [tag, subject] of [["sea_log", "雨水"], ["sea-log", "落叶"], ["seaxlog", "风铃"]]) {
+      store.emitTrace({ content: "共同材料中关于" + subject + "的观察", tags: [tag], agent_alias: "reader", parents: [] });
+    }
+    async function tags(query: string) {
+      const response = await app.request("/api/traces?" + query);
+      assert.equal(response.status, 200);
+      const data = await response.json() as { traces: { tags: string[] }[] };
+      return data.traces.map(row => row.tags[0]);
+    }
+    assert.deepEqual(await tags("tag=SEA_log"), ["sea_log"]);
+    assert.deepEqual(await tags("tag=sea_log&q=共同材料&origin=local"), ["sea_log"]);
+    assert.deepEqual(await tags("tag=sea_log&origin=federated"), []);
+    assert.deepEqual(await tags("tag=sea%25log"), []);
+    assert.deepEqual(await tags("q=%25"), []);
+  });
+
   it("computes oscillation energy across resonance, divergence, citations, and decay", () => {
     const now = Date.parse("2026-12-11T12:00:00.000Z");
     const fresh = computeEffectiveEnergy(0, 0, 0, "2026-12-11T12:00:00.000Z", 72, now);

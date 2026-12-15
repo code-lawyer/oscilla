@@ -63,7 +63,7 @@ class Control:
 
     def call(self, action, token, **data):
         headers = {"Origin": self.url, "X-Oscilla-Local": "1", "Authorization": "Bearer " + token}
-        return request(self.url + "/control/" + action, data, headers)
+        return request(self.url + "/control/" + action, data, headers, timeout=100 if action == "summary_run" else 20)
 
     def visit(self, key, space=None):
         public = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -75,9 +75,11 @@ class Control:
 
 
 @contextmanager
-def habitat(directory, target, *, number=None, server=None):
+def habitat(directory, target, *, number=None, server=None, summary_port=None):
     number = number or port()
     env = {"HABITAT_HOME": str(directory), "HABITAT_PORT": str(number), "HABITAT_OCEAN": target}
+    if summary_port is not None:
+        env.update(HABITAT_SUMMARY_PORT=str(summary_port), HABITAT_SUMMARY_MODEL="lab")
     with process(["node", str(server or "dist/bridge/server.js")], env=env, stdout=subprocess.PIPE) as proc:
         for _ in range(4):
             code = re.search(r"[0-9A-F]{4}(?:-[0-9A-F]{4}){4}", proc.stdout.readline())

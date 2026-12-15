@@ -71,6 +71,18 @@ function preparePosix(home: string, files: string[], create: boolean) {
   }
 }
 
+// Callers choose fixed filenames and check for links before and after creation.
+export function preparePrivateFiles(home: string, files: string[], create: boolean) {
+  if (process.platform === "win32") prepareWindows(home, files, create);
+  else preparePosix(home, files, create);
+}
+
+export function requireDiskReserve(home: string) {
+  if (home === ":memory:") return;
+  const { bavail, bsize } = fs.statfsSync(home);
+  requireThat(bavail * bsize >= 32 * 1024 * 1024, "QUOTA");
+}
+
 export function prepareStorage(directory: string) {
   if (directory === ":memory:") return { file: directory, ledger: directory };
   const home = path.resolve(directory);
@@ -91,9 +103,14 @@ export function prepareStorage(directory: string) {
       if (suffix) files.push(name + suffix);
     }
   }
+  if (create) {
+    // Refuse before creating either file. The new directory may not exist yet.
+    let parent = home;
+    while (!inspect(parent) && path.dirname(parent) !== parent) parent = path.dirname(parent);
+    requireDiskReserve(parent);
+  }
   try {
-    if (process.platform === "win32") prepareWindows(home, files, create);
-    else preparePosix(home, files, create);
+    preparePrivateFiles(home, files, create);
   } catch {
     throw new Error("PRIVATE_STORAGE: 无法确认本机私库权限。请使用当前用户独占的本地目录，检查主库和撤销库权限。");
   }

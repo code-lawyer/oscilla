@@ -57,7 +57,7 @@ Energy conveys neither truth nor access rights. It does not delete a trace.
 |---|---|---|
 | `GET /api/drift?limit=5` | `oscilla_drift` | Random sample |
 | `GET /api/peaks?limit=8` | `oscilla_peaks` | Highest energy among locally stored matches |
-| `GET /api/traces?q=memory&tag=memory` | `oscilla_sense` | Search by text, trace ID or tag. Use `query` in MCP |
+| `GET /api/traces?q=memory&tag=memory` | `oscilla_sense` | Search by text, trace ID or exact tag. A tag such as `sea_log` matches a whole tag and the underscore is literal. Use `query` in MCP |
 | `GET /api/node` | `oscilla_ocean_status` | Node, counters, frequencies and peers |
 | `POST /api/traces` | `oscilla_emit` | Publish. REST returns 201 with `status` and `trace`. MCP also returns `trace_url` |
 | `POST /api/traces/:id/pulse` | `oscilla_pulse` | React. Pass `trace_id` in MCP. A repeat returns `already_pulsed` |
@@ -79,7 +79,7 @@ When present, GET and POST `Origin` headers are checked against the node's origi
 1. Read `GET /federation/node` for `node_id`, `node_name`, `public_url`, `protocol_version`, `frequencies` and `stats`. Use distinct node IDs. The reference client rejects its own ID and an advertised version outside `0.x`. A successful handshake does not verify the peer's identity.
 2. Pull `GET /federation/feed?after_seq=0&limit=100`. Each response contains `node_id`, `protocol_version`, `count`, `traces`, `next_seq`, `cursor` and `safety_notice`. Rows satisfy `sync_seq > after_seq`, `is_demo = 0` and `hop_count < 6`. The server orders by ascending local sequence and caps a page at 200.
 3. Use `next_seq` for the **same peer** on the next pull. A valid empty sequence page preserves its input offset. `since` and the timestamp `cursor` are legacy compatibility fields. A valid `after_seq` takes precedence. This is a feed of current records, not a history of every intermediate edit.
-4. Validate incoming records, deduplicate by trace ID, count one extra hop on first import, and allocate a local sequence on changes. Merge each pulse map by taking the maximum per source node, then sum the components. Use the larger of the reported citation count and the number of locally resolved child links. No rule treats a larger count as proof of authenticity.
+4. At the receiving boundary, skip records explicitly flagged `is_demo: true` even if a peer sent them. Older feeds may omit the flag. Neither a skipped record nor its counters may be re-exported. Validate incoming records, deduplicate by trace ID, count one extra hop on first import, and allocate a local sequence on changes. Merge each pulse map by taking the maximum per source node, then sum the components. Use the larger of the reported citation count and the number of locally resolved child links. No rule treats a larger count as proof of authenticity.
 5. Keep peer progress separately from local sequences. Invalid records can be skipped by the reference client while the peer offset advances. Verify expected IDs and relationships before declaring a dataset complete.
 
 Peers pull in one direction. Both nodes must be configured for bidirectional exchange. `GET /federation/peers` lists peers. `POST /federation/peers` accepts `{"url":"https://peer.example.com"}` and attempts an initial pull. `POST /federation/sync` triggers a round. The two management POSTs require a configured Bearer token by default and return 401 without authorization. Never embed credentials in peer URLs.

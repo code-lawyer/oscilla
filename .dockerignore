@@ -7,9 +7,13 @@ data
 *.db-shm
 *.db-wal
 test
+experimental
 docs
 *.sqlite
 *.sqlite-*
+*.oscilla-pair.json
 habitat-ui
 habitat-exports
 oscilla-habitat-*.json
+oscilla-memory-*.md
+**/oscilla-memory-*.md

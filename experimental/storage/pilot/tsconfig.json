@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2024",
+    "rootDir": "../../..",
+    "outDir": "../../../dist/storage-pilot",
+    "declaration": false,
+    "sourceMap": false,
+    "noEmitOnError": true
+  },
+  "include": ["main.ts", "worker.ts"]
+}

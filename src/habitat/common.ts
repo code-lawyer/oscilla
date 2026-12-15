@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export type Failure =
   | "DENIED" | "INVALID" | "UNAVAILABLE" | "CONFLICT" | "QUOTA"
-  | "OFFLINE" | "CHECK_RESULT" | "BUSY" | "LIMIT" | "DISPUTED";
+  | "OFFLINE" | "CHECK_RESULT" | "BUSY" | "LIMIT" | "DISPUTED" | "STOPPED";
 
 export class HabitatError extends Error {
   constructor(public readonly code: Failure) {
@@ -40,6 +40,10 @@ export const minutes = z.number().int().min(1).max(60);
 export type Session = {
   space: string;
   owner: string;
+  // A public-to-this-space pseudonym, unrelated to the bearer token.
+  visitId: string;
+  // Successful material reads in this grant only. Never stored or delegated.
+  seen: Map<string, { entry_id: string; head: string }>;
   expires: number;
   parentToken?: string;
   historyStart?: { entry_id: string; revision: string; head: string };

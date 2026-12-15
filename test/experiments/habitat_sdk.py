@@ -16,7 +16,9 @@ async def exercise(number, control=None, role="read"):
         init = await client.initialize()
         tools = await client.list_tools()
         names = {tool.name for tool in tools.tools}
-        assert len(names) == 13 and {"habitat_recent", "habitat_suggest"} <= names and "habitat_assess" not in names
+        assert len(names) == 17 and {"habitat_recent", "habitat_suggest", "habitat_guide", "habitat_remember",
+                                     "habitat_backlinks", "habitat_summaries"} <= names and "habitat_assess" not in names
+        assert not any(name.startswith("habitat_summary_") for name in names)
         assert all(name.startswith("habitat_") for name in names)
         print("MCP", init.protocol_version, init.server_info.version, len(names), "tools", flush=True)
 
@@ -43,9 +45,26 @@ async def exercise(number, control=None, role="read"):
         assert shelf["items"] == [{"id": receipt["entry_id"], "head": receipt["revision"],
                                    "name": "归来", "has_question": True}]
         item = shelf["items"][0]
+        source = dict(entry_id=item["id"], revision=item["head"])
+        memory = dict(operation_id="remember", body="# 合成材料", references=[source])
+        assert (await call("guide"))["items"][0]["id"] == item["id"]
+        plan = control.call("summary_preview", token, method="extract", versions=[source])
+        done = control.call("summary_run", token, ticket=plan["ticket"], confirmed=True)
+        assert done["saved"] == 1 and done["requests"] == 0
+        cards = await call("summaries")
+        assert cards["items"][0]["excerpts"] == ["SYNTHETIC_TEXT"] and "habitat_read" in cards["notice"]
+        assert "summary_" not in str(cards) and "下一段呢？" not in str(cards)
+        assert (await call("remember", True, **memory))["error"] == "DENIED"
         result = await call("read", entry_id=item["id"], revision=item["head"])
         assert result["body"] == "SYNTHETIC_TEXT" and result["question"] == "下一段呢？"
         assert result["provenance"] == dict(writer="control", state="unreviewed", quote=None, marked_here=False)
+        if role == "write":
+            relay = await call("remember", **memory)
+            assert relay == await call("remember", **memory)
+            assert (await call("read", entry_id=relay["entry_id"]))["references"] == [source]
+            assert (await call("backlinks", **source))["items"][0]["id"] == relay["entry_id"]
+        else:
+            assert (await call("remember", True, **memory))["error"] == "DENIED"
         control.call("assess", token, entry_id=item["id"], expected_revision=item["head"],
                      operation_id="warning", state="disputed", quote="SYNTHETIC_TEXT", note="LOCAL_REASON")
         historical = await call("read", entry_id=item["id"], revision=item["head"])
@@ -70,7 +89,7 @@ async def exercise(number, control=None, role="read"):
         control.call("pause", token)
         await call("recent", True)
         exported = control.call("export", token)
-        assert len(exported["versions"]) == 2 and "LOCAL_REASON" not in str(exported)
+        assert len(exported["versions"]) == (3 if role == "write" else 2) and "LOCAL_REASON" not in str(exported)
         assert [s["plan"] for s in exported["suggestions"]] == ([proposal["plan"]] if role == "write" else [])
         control.call("leave", token)
 

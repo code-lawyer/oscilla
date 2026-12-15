@@ -1,7 +1,6 @@
-import fs from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { HABITAT_ID, RETIREMENTS_ID } from "../database-ids.js";
-import { prepareStorage } from "./storage.js";
+import { prepareStorage, requireDiskReserve } from "./storage.js";
 import { digest, id, requireThat } from "./common.js";
 
 const ROOTS = ["memories", "thoughts", "creations", "letters"];
@@ -22,11 +21,9 @@ export class HabitatDatabase {
       requireThat((appId === 0 && guardId === 0 && !this.get("SELECT name FROM retired.sqlite_master LIMIT 1"))
         || (appId === HABITAT_ID && guardId === RETIREMENTS_ID), "UNAVAILABLE");
       this.db.exec(`
-        PRAGMA retired.application_id = ${RETIREMENTS_ID};
         PRAGMA retired.journal_mode = DELETE;
         PRAGMA retired.synchronous = FULL;
         PRAGMA retired.max_page_count = 16384;
-        PRAGMA application_id = ${HABITAT_ID};
         PRAGMA foreign_keys = ON;
         PRAGMA secure_delete = ON;
         PRAGMA trusted_schema = OFF;
@@ -35,6 +32,8 @@ export class HabitatDatabase {
         PRAGMA temp_store = MEMORY;
         PRAGMA busy_timeout = 2000;
         PRAGMA max_page_count = 65536;
+      `);
+      const schema = `
         CREATE TABLE IF NOT EXISTS binding (store_id TEXT PRIMARY KEY, applied INTEGER NOT NULL) STRICT;
         CREATE TABLE IF NOT EXISTS retired.binding (store_id TEXT PRIMARY KEY) STRICT;
         CREATE TABLE IF NOT EXISTS retired.erased (
@@ -62,6 +61,27 @@ export class HabitatDatabase {
         CREATE TABLE IF NOT EXISTS revision_bases (
           revision TEXT PRIMARY KEY REFERENCES revisions(revision) ON DELETE CASCADE,
           based_on TEXT NOT NULL REFERENCES revisions(revision) ON DELETE CASCADE
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS revision_visits (
+          revision TEXT PRIMARY KEY REFERENCES revisions(revision) ON DELETE CASCADE,
+          recorded_visit TEXT NOT NULL, body_visit TEXT
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS memory_links (
+          revision TEXT NOT NULL REFERENCES revisions(revision) ON DELETE CASCADE,
+          position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 2),
+          source_revision TEXT REFERENCES revisions(revision) ON DELETE SET NULL,
+          PRIMARY KEY(revision, position), UNIQUE(revision, source_revision)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS memory_backlinks ON memory_links(source_revision, revision);
+        CREATE TABLE IF NOT EXISTS summary_leases (
+          space TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,
+          batch TEXT NOT NULL, expires INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS summaries (
+          id TEXT PRIMARY KEY, entry_id TEXT UNIQUE NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+          revision TEXT UNIQUE NOT NULL REFERENCES revisions(revision) ON DELETE CASCADE,
+          created INTEGER NOT NULL, processor TEXT, interpretation TEXT, charge INTEGER NOT NULL CHECK(charge>0),
+          CHECK((processor IS NULL) = (interpretation IS NULL))
         ) STRICT;
         CREATE TABLE IF NOT EXISTS revision_provenance (
           revision TEXT PRIMARY KEY REFERENCES revisions(revision) ON DELETE CASCADE,
@@ -92,8 +112,17 @@ export class HabitatDatabase {
           fingerprint TEXT NOT NULL, result TEXT NOT NULL, charge INTEGER NOT NULL,
           PRIMARY KEY(space, operation_id)
         ) STRICT;
-      `);
+      `;
       this.write(() => {
+        // Both IDs, the schema and both bindings must commit together. A failed
+        // first write must leave a retryable empty pair, never two orphan IDs.
+        if (appId === 0) {
+          requireThat(!this.get("SELECT 1 FROM sqlite_master LIMIT 1")
+            && !this.get("SELECT 1 FROM retired.sqlite_master LIMIT 1"), "UNAVAILABLE");
+          this.db.exec(`PRAGMA application_id = ${HABITAT_ID};
+            PRAGMA retired.application_id = ${RETIREMENTS_ID};`);
+        }
+        this.db.exec(schema);
         // An old approval has no known deadline. Do not infer one at upgrade.
         if (!this.get("SELECT 1 FROM pragma_table_info('publications') WHERE name='expires'")) {
           this.db.exec("ALTER TABLE publications ADD COLUMN expires INTEGER");
@@ -130,6 +159,14 @@ export class HabitatDatabase {
     this.run("UPDATE binding SET applied=?", row.lastInsertRowid);
   }
 
+  // A summary can be regenerated for the same source. Journal its own ID so
+  // replaying an old withdrawal can never delete a newer interpretation.
+  invalidateSummary(space: string, entryId: string) {
+    const row = this.get<{ id: string }>(`SELECT s.id FROM summaries s JOIN objects o ON s.entry_id=o.id
+      WHERE o.space=? AND s.entry_id=?`, space, entryId);
+    if (row) this.erase(space, row.id);
+  }
+
   requireUnusedElsewhere(owner: string, space: string, operation: string) {
     // Pre-upgrade deletion fingerprints are scoped to a single space.
     requireThat(!this.get("SELECT 1 FROM retired.spent WHERE fingerprint IN (?,?)",
@@ -139,6 +176,12 @@ export class HabitatDatabase {
   }
 
   private remove(space: string, objectId: string | null) {
+    if (objectId?.startsWith("summary_")) {
+      const removed = this.get<{ charge: number }>(`DELETE FROM summaries WHERE id=?
+        AND entry_id IN (SELECT id FROM objects WHERE space=?) RETURNING charge`, objectId, space);
+      if (removed) this.run("UPDATE spaces SET used=used-? WHERE id=?", removed.charge, space);
+      return;
+    }
     // Keep an anonymous replay barrier even when an entire space is retired.
     for (const r of this.all<{owner:string; operation_id:string}>(
       `SELECT s.owner,r.operation_id FROM receipts r JOIN spaces s ON s.id=r.space
@@ -155,7 +198,8 @@ export class HabitatDatabase {
     this.run("DELETE FROM objects WHERE space=? AND id=?", space, objectId);
     this.run(`UPDATE spaces SET used=(SELECT COALESCE(SUM(charge),0) FROM receipts WHERE space=?)
       + (SELECT COALESCE(SUM(p.charge),0) FROM publications p JOIN objects o ON p.entry_id=o.id WHERE o.space=?)
-      WHERE id=?`, space, space, space);
+      + (SELECT COALESCE(SUM(s.charge),0) FROM summaries s JOIN objects o ON s.entry_id=o.id WHERE o.space=?)
+      WHERE id=?`, space, space, space, space);
   }
   get<T>(sql: string, ...args: SQLInputValue[]): T | undefined {
     return this.db.prepare(sql).get(...args) as T | undefined;
@@ -168,11 +212,16 @@ export class HabitatDatabase {
   }
 
   write<T>(block: () => T): T {
-    if (this.home !== ":memory:") {
-      const { bavail, bsize } = fs.statfsSync(this.home);
-      requireThat(bavail * bsize >= 32 * 1024 * 1024, "QUOTA");
-    }
-    this.db.exec("BEGIN IMMEDIATE");
+    requireDiskReserve(this.home);
+    return this.transaction("BEGIN IMMEDIATE", block);
+  }
+
+  snapshot<T>(block: () => T): T {
+    return this.transaction("BEGIN", block);
+  }
+
+  private transaction<T>(begin: "BEGIN" | "BEGIN IMMEDIATE", block: () => T): T {
+    this.db.exec(begin);
     try {
       const result = block();
       this.db.exec("COMMIT");
@@ -183,9 +232,19 @@ export class HabitatDatabase {
     }
   }
 
-  create(owner: string, name: string, quota: number) {
+  create(owner: string, name: string, quota: number, creation?: string) {
     return this.write(() => {
-      const space = id("sp");
+      // A fresh proof is still required on every retry. Never use the display
+      // name for identity, nor revive a creation after the space was retired.
+      const space = creation ? "sp_" + digest("create/" + owner + "/" + creation).slice(0, 24) : id("sp");
+      if (creation) {
+        requireThat(!this.get("SELECT 1 FROM retired.erased WHERE space=? AND object_id IS NULL", space), "CONFLICT");
+        const prior = this.get<Space>("SELECT * FROM spaces WHERE id=?", space);
+        if (prior) {
+          requireThat(prior.owner === owner && prior.name === name, "CONFLICT");
+          return prior.id;
+        }
+      }
       this.run("INSERT INTO spaces(id,owner,name,quota) VALUES(?,?,?,?)", space, owner, name, quota);
       for (const root of ROOTS) {
         this.run("INSERT INTO objects VALUES(?,?,NULL,?,'folder',?)", id("dir"), space, root, id("v"));

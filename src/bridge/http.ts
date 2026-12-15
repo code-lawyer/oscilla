@@ -15,7 +15,7 @@ const assets: Record<string, [string, string]> = {
 };
 const statuses: Record<Failure, number> = {
   DENIED: 403, INVALID: 400, UNAVAILABLE: 404, CONFLICT: 409, QUOTA: 507,
-  OFFLINE: 503, CHECK_RESULT: 409, DISPUTED: 409, BUSY: 429, LIMIT: 413,
+  OFFLINE: 503, CHECK_RESULT: 409, DISPUTED: 409, BUSY: 429, LIMIT: 413, STOPPED: 409,
 };
 const maxBytes = 96 * 1024;
 async function input(req: IncomingMessage) {
@@ -37,7 +37,8 @@ function secretEquals(value: string, expected: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function control(h: Habitat, links: Connections, pass: string, action: string, token: string, body: unknown) {
+function control(h: Habitat, links: Connections, pass: string, action: string, token: string, body: unknown,
+                 signal?: AbortSignal) {
   if (action === "challenge" || action === "enter") {
     requireThat(secretEquals(token, pass), "DENIED");
     if (action === "challenge") return { nonce: h.challenge(body) };
@@ -48,7 +49,16 @@ function control(h: Habitat, links: Connections, pass: string, action: string, t
   switch (action) {
     case "open": return h.open(token);
     case "status": return { ...h.status(token), visitors: links.visitors(token).length };
+    case "read_set": return h.readSet(token, body);
+    case "observe": return h.observe(token, body);
+    case "summary_queue": return h.summaryQueue(token, body);
+    case "summary_preview": return h.previewSummaries(token, body);
+    case "summary_run": return h.runSummaries(token, body, signal);
+    case "summary_stop": return h.stopSummaries(token, body);
+    case "summary_withdraw": return h.withdrawSummary(token, body);
+    case "summaries": return h.listSummaries(token, body);
     case "save": case "read": case "move": case "mkdir": case "list": case "find": case "history":
+    case "markdown": case "guide": case "backlinks": case "remember":
     case "reference": case "fork": case "propose": case "approve": case "dismiss": case "reconcile":
     case "assess": case "disputed": case "erase": return h[action](token, body);
     case "review": return h.review(token);
@@ -105,11 +115,16 @@ export function createBridge(h: Habitat, pass: string) {
       requireThat(token && (browser || /^device_[\w-]{24}$/.test(token)), "DENIED");
       if (nextWindow <= Date.now()) { nextWindow = Date.now() + 60000; count = 0; }
       // Stopping a visit must remain possible even when a connector is busy.
-      if (!browser || !["pause", "leave", "disconnect", "retire"].includes(route[2])) {
+      if (!browser || !["pause", "leave", "disconnect", "retire", "summary_stop"].includes(route[2])) {
         requireThat(++count <= 900, "BUSY");
       }
       const data = await input(req);
-      const result = browser ? await control(h, links, pass, route[2], token, data)
+      const disconnect = browser && route[2] === "summary_run" ? new AbortController() : null;
+      if (disconnect) {
+        res.once("close", () => { if (!res.writableFinished) disconnect.abort(); });
+        if (res.destroyed) disconnect.abort();
+      }
+      const result = browser ? await control(h, links, pass, route[2], token, data, disconnect?.signal)
         : links.agent(token, route[2], data);
       res.end(JSON.stringify(result));
     } catch (error) {

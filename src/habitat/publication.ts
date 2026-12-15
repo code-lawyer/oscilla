@@ -14,7 +14,7 @@ export const proposal = z.strictObject({
 });
 const approval = z.strictObject({ id: ref, checksum: z.string().regex(/^[\w-]{43}$/) });
 const reference = z.strictObject({ trace_id: publicTraceId });
-const internal = /(?:sp|dir|entry|v|visit|agent|pub|nonce|pair|control|device|store|check|op)_[a-zA-Z0-9_-]{24}|(?:^|\s)(?:file:|https?:\/\/(?:localhost|127\.)|[A-Za-z]:[\\/]|\/(?:Users|home|etc)\/)/i;
+const internal = /(?:sp|dir|entry|v|visit|stay|agent|pub|nonce|pair|control|device|store|check|summary|op)_[a-zA-Z0-9_-]{24}|(?:^|\s)(?:file:|https?:\/\/(?:localhost|127\.)|[A-Za-z]:[\\/]|\/(?:Users|home|etc)\/)/i;
 
 // Review also covers alias and tags. A control code or a waiting connector's
 // code is never public content, even when copied into an otherwise valid field.

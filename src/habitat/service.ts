@@ -3,28 +3,35 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { digest, HabitatError, id, label, minutes, parse, ref, requireThat, type Session } from "./common.js";
 import { LocalOcean } from "../bridge/ocean.js";
+import { SummaryModel, type SummaryModelConfig } from "../bridge/summary-model.js";
 import { Publication } from "./publication.js";
 import { Library } from "./library.js";
+import { readSet, relayBudget, type MemoryRef } from "./memory.js";
 import { HabitatDatabase } from "./database.js";
+import { Summaries } from "./summaries.js";
+import { observeMemory } from "./observation.js";
 
 const welcome = readFileSync(new URL("../../docs/templates/WELCOME.md", import.meta.url), "utf8").trim();
 const visit = z.strictObject({
   key: z.string().regex(/^[\w-]{100,160}$/),
   minutes,
   create: label.optional(),
+  create_id: ref.startsWith("new_").optional(),
   space: ref.optional(),
-}).refine(v => !!v.create !== !!v.space);
+}).refine(v => (!!v.create !== !!v.space) && (!v.create_id || !!v.create));
 
 export interface HabitatOptions {
   home: string;
   now?: () => number;
   quota?: number;
   ocean?: string;
+  summaryModel?: SummaryModelConfig;
 }
 
 export class Habitat {
   private readonly library: Library;
   private readonly publication: Publication;
+  private readonly summaries: Summaries;
   private readonly db: HabitatDatabase;
   private readonly challenges = new Map<string, { request: z.infer<typeof visit>; expires: number }>();
   private readonly sessions = new Map<string, Session>();
@@ -36,14 +43,21 @@ export class Habitat {
     this.quota = options.quota ?? 10 * 1024 * 1024;
     requireThat(Number.isSafeInteger(this.quota) && this.quota > 0, "INVALID");
     const ocean = new LocalOcean(options.ocean ?? "http://127.0.0.1:3333");
+    const model = options.summaryModel && new SummaryModel(options.summaryModel, ocean.target);
     this.db = new HabitatDatabase(options.home);
     this.library = new Library(this.db, this.now);
+    this.summaries = new Summaries(this.db, this.library, this.now, model);
     this.publication = new Publication(this.db, this.library, ocean, this.now, token => this.session(token));
   }
 
-  close() {
+  stopVisits() {
     this.challenges.clear();
     for (const token of this.sessions.keys()) this.revoke(token);
+  }
+
+  close() {
+    this.stopVisits();
+    this.summaries.close();
     this.db.close();
   }
 
@@ -73,11 +87,12 @@ export class Habitat {
       throw new HabitatError("DENIED");
     }
     const space = request.create
-      ? this.db.create(owner, request.create, this.quota)
+      ? this.db.create(owner, request.create, this.quota, request.create_id)
       : this.db.space(owner, request.space!).id;
     const token = id("visit");
     const expires = this.now() + request.minutes * 60_000;
-    this.sessions.set(token, { space, owner, expires, role: "control", cursorKey: randomBytes(32) });
+    this.sessions.set(token, { space, owner, expires, role: "control", cursorKey: randomBytes(32),
+      visitId: id("stay"), seen: new Map() });
     return { token, space, expires };
   }
 
@@ -89,9 +104,9 @@ export class Habitat {
   }
 
   open(token: string) {
-    const { space, owner, expires, role } = this.session(token);
+    const { space, owner, expires, role, visitId } = this.session(token);
     const { name, used, quota } = this.db.space(owner, space);
-    return { space, name, role, expires, used, reserved: this.publication.reserved(space),
+    return { space, name, role, visit_id: visitId, expires, used, reserved: this.publication.reserved(space),
       quota, roots: this.db.roots(space), welcome, reference: this.publication.selected(token),
       storage: { location: "local", at_rest: "plaintext", retention: "until_deleted", scope: "whole_space" } };
   }
@@ -107,11 +122,16 @@ export class Habitat {
       return result;
     });
     this.publication.discardStale();
+    this.summaries.invalidateStale();
     return committed;
   }
 
   save(token: string, input: unknown) {
     return this.write(token, s => this.library.save(s, input));
+  }
+
+  remember(token: string, input: unknown) {
+    return this.write(token, s => this.library.remember(s, input));
   }
 
   suggest(token: string, input: unknown) {
@@ -123,7 +143,82 @@ export class Habitat {
   }
 
   read(token: string, input: unknown) {
-    return this.library.read(this.session(token), input);
+    const grant = this.session(token);
+    const work = this.library.read(grant, input);
+    this.delivered(grant, work);
+    return work;
+  }
+
+  readSet(token: string, input: unknown) {
+    const { versions } = parse(readSet, input);
+    requireThat(new Set(versions.map(v => v.entry_id)).size === versions.length, "INVALID");
+    const grant = this.session(token);
+    // No partial reads, even if the last selection has changed or disappeared.
+    const works = this.db.snapshot(() => {
+      const batch = versions.map(version => this.library.read(grant, version));
+      requireThat(batch.every(work => work.revision === work.head), "CONFLICT");
+      requireThat(grant.role === "control" ||
+        batch.reduce((bytes, work) => bytes + Buffer.byteLength(work.body), 0) <= relayBudget, "LIMIT");
+      requireThat(this.session(token) === grant, "DENIED");
+      return batch;
+    });
+    for (const work of works) this.delivered(grant, work);
+    return { works };
+  }
+
+  private delivered(grant: Session, work: MemoryRef & { head: string }) {
+    // A catalog lookup, an internal validation or a read in a sibling session
+    // never counts. Bound this per-visit cache even on long-lived MCP sessions.
+    const seen = grant.seen;
+    seen.delete(work.revision);
+    if (seen.size >= 64) seen.delete(seen.keys().next().value!);
+    seen.set(work.revision, { entry_id: work.entry_id, head: work.head });
+  }
+
+  markdown(token: string, input: unknown) {
+    return this.library.markdown(this.control(token), input);
+  }
+
+  backlinks(token: string, input: unknown) {
+    return this.library.backlinks(this.session(token), input);
+  }
+
+  guide(token: string, input: unknown) {
+    return this.library.guide(this.session(token), input);
+  }
+
+  observe(token: string, input: unknown) {
+    return observeMemory(this.db, this.control(token), input);
+  }
+
+  summaryQueue(token: string, input: unknown) {
+    return this.summaries.queue(this.control(token), input);
+  }
+
+  previewSummaries(token: string, input: unknown) {
+    return this.summaries.preview(this.control(token), input);
+  }
+
+  async runSummaries(token: string, input: unknown, signal?: AbortSignal) {
+    const grant = this.control(token);
+    return this.summaries.run(grant, input, cost => {
+      requireThat(this.control(token) === grant, "DENIED");
+      const { used, quota } = this.db.space(grant.owner, grant.space);
+      requireThat(used + this.publication.reserved(grant.space) + cost <= quota, "QUOTA");
+    }, operation => this.write(token, operation), signal);
+  }
+
+  stopSummaries(token: string, input: unknown) {
+    return this.summaries.stop(this.control(token), input);
+  }
+
+  listSummaries(token: string, input: unknown) {
+    return this.summaries.list(this.session(token), input);
+  }
+
+  withdrawSummary(token: string, input: unknown) {
+    this.control(token);
+    return this.write(token, grant => this.summaries.withdraw(grant, input));
   }
 
   history(token: string, input: unknown) {
@@ -177,7 +272,9 @@ export class Habitat {
     const { used, quota } = this.db.space(owner, space);
     const disputed = this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM objects o
       JOIN revision_provenance p ON p.revision=o.head WHERE o.space=? AND p.state='disputed'`, space)!.n;
-    return { used, quota, reserved: this.publication.reserved(space), pending: this.publication.count(token), disputed };
+    const summaries = this.summaries.counts(space);
+    return { used, quota, reserved: this.publication.reserved(space), pending: this.publication.count(token), disputed,
+      summary_pending: summaries.pending, summary_due: summaries.due, summary_active: this.summaries.progress(space) };
   }
 
   review(token: string) {
@@ -207,13 +304,23 @@ export class Habitat {
   }
 
   erase(token: string, input: unknown) {
-    const removed = this.db.write(() => {
-      const result = this.library.erase(this.control(token), input);
+    const { space, removed } = this.db.write(() => {
+      const grant = this.control(token);
+      const removed = this.library.erase(grant, input);
       this.control(token);
-      return result;
+      return { space: grant.space, removed };
     });
+    // A failed deletion must leave other active readers' selections intact.
+    for (const session of this.sessions.values()) {
+      if (session.space !== space) continue;
+      for (const [revision, material] of session.seen) {
+        if (material.entry_id === removed) session.seen.delete(revision);
+      }
+      if (session.historyStart?.entry_id === removed) delete session.historyStart;
+    }
     this.publication.discardStale();
-    return removed;
+    this.summaries.invalidateStale();
+    return { status: "erased", public_copies: "unaffected", backups: "retained_until_rotated" };
   }
 
   retire(token: string, input: unknown) {
@@ -229,25 +336,34 @@ export class Habitat {
     return { status: "closed", public_copies: "unaffected", backups: "retained_until_rotated" };
   }
 
-  delegate(parentToken: string, role: "read" | "write", duration: number, historyStart?: Session["historyStart"]) {
+  delegate(parentToken: string, role: "read" | "write", duration: number, start?: MemoryRef & { head?: string }) {
     const parent = this.control(parentToken);
     requireThat(role === "read" || role === "write", "DENIED");
-    if (historyStart) {
-      requireThat(role === "write", "DENIED");
-      const { entry_id, revision, head } = historyStart;
-      const base = this.read(parentToken, { entry_id, revision });
-      requireThat(head === base.head && revision !== head, "CONFLICT");
-      requireThat(base.provenance.state !== "disputed" && base.head_state !== "disputed", "DISPUTED");
+    let historyStart: Session["historyStart"];
+    if (start) {
+      const { entry_id, revision, head } = start;
+      if (head !== undefined) requireThat(role === "write", "DENIED");
+      // Pairing validates a pointer only. A later join delivers the material
+      // and records that read exclusively for the receiving visitor.
+      const base = this.library.read(parent, { entry_id, revision });
+      if (head !== undefined) {
+        requireThat(head === base.head && revision !== head, "CONFLICT");
+        requireThat(base.provenance.state !== "disputed" && base.head_state !== "disputed", "DISPUTED");
+        historyStart = { entry_id, revision, head };
+      }
     }
     requireThat(this.sessions.size < 128, "BUSY");
     const expires = Math.min(parent.expires, this.now() + parse(minutes, duration) * 60_000);
     const token = id("agent");
     this.sessions.set(token, { ...parent, parentToken, expires, role, cursorKey: randomBytes(32),
-      historyStart: historyStart && { ...historyStart } });
+      visitId: id("stay"), seen: new Map(),
+      historyStart });
     return { token, expires };
   }
 
   revoke(token: string) {
+    const session = this.sessions.get(token);
+    if (session) this.summaries.revoke(session);
     this.publication.revoke(token);
     this.sessions.delete(token);
     for (const [key, grant] of this.sessions) {

@@ -10,7 +10,9 @@ async function store(mode, operation) {
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction("keys", mode);
-      const request = operation(tx.objectStore("keys"));
+      let request;
+      try { request = operation(tx.objectStore("keys")); }
+      catch { tx.abort(); reject(new Error("STORAGE")); return; }
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = tx.onerror = () => reject(new Error("STORAGE"));
     });
@@ -18,7 +20,7 @@ async function store(mode, operation) {
 }
 
 export const identities = async () => (await store("readonly", keys => keys.getAll()))
-  .map(({ name, space, created }) => ({ name, space, created })).sort((a,b) => b.created - a.created);
+  .map(({ name, space, created, pending }) => ({ name, space, created, pending })).sort((a,b) => b.created - a.created);
 
 export const forget = space => store("readwrite", keys => keys.delete(space));
 
@@ -26,25 +28,43 @@ function encode(bytes) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+// A retry in this form may reuse its own unfinished request. Across reloads a
+// pending identity must be selected explicitly, never recovered by name.
+let unfinished;
 export async function enter(request, space, name, minutes) {
-  const pair = space ? await store("readonly", keys => keys.get(space)) :
-    await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const selected = space || (unfinished?.name === name && unfinished.space);
+  const pair = selected ? await store("readonly", keys => keys.get(selected)) : {
+    ...await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]),
+    name, created: Date.now(), space: "new_" + encode(crypto.getRandomValues(new Uint8Array(18))), pending: true,
+  };
   if (!pair || pair.privateKey.extractable) throw new Error("STORAGE");
   const key = encode(await crypto.subtle.exportKey("spki", pair.publicKey));
-  const choice = space ? { space } : { create: name };
+  const choice = pair.pending ? { create: pair.name, create_id: pair.space } : { space: pair.space };
   const { nonce } = await request("challenge", { key, minutes, ...choice });
   const proof = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(nonce));
-  const visit = await request("enter", { nonce, signature: encode(proof) });
-  if (!space) {
+  if (!selected) {
+    // A signed enter can commit even if its response is never delivered.
+    await store("readwrite", keys => keys.add(pair));
+    unfinished = { space: pair.space, name };
+  }
+  let visit;
+  try { visit = await request("enter", { nonce, signature: encode(proof) }); }
+  catch (error) {
+    if (pair.pending && (error.message === "OFFLINE" || error instanceof SyntaxError)) throw new Error("PENDING");
+    throw error;
+  }
+  if (pair.pending) {
     try {
-      await store("readwrite", keys => keys.put({
-        name, created: Date.now(), space: visit.space, privateKey: pair.privateKey, publicKey: pair.publicKey,
-      }));
+      await store("readwrite", keys => {
+        keys.put({ ...pair, space: visit.space, pending: false });
+        return keys.delete(pair.space);
+      });
     } catch {
-      // This fresh space was never shown or used. Do not leave it orphaned.
-      await request("retire", { space: visit.space }, visit.token).catch(() => {});
-      throw new Error("STORAGE");
+      // Another tab might already be using this space. Keep the pending key.
+      await request("leave", {}, visit.token).catch(() => {});
+      throw new Error("PENDING");
     }
   }
+  unfinished = undefined;
   return visit;
 }

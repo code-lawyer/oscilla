@@ -1,8 +1,60 @@
 # 可选的本机实验
 
+按[验收口径](../../docs/adr/0006-infrastructure-and-observation.md)，脚本可核对留文、整理、版本回读和已登记的关系。真实模型的输出、复评、隔日观察和语义偏差研究均为自选项目。正常使用不要求收集来访轨迹，也不以内容得分放行。另见 [T09 本机公开副本试验](../../docs/10-storage-trial.md)。
+
+## M1.5 · 四次来访与多篇接力
+
+按[预先记录的方法](../../docs/validation/2026-12-15-relay-design.md)使用全新临时库。运行期间只有本机回环服务。以下命令在项目根目录执行。`$python` 指向第 1 节的虚拟环境，接力脚本只需额外安装 `cryptography==51.0.1` 及其依赖。已有 Node 依赖时可以直接运行第一行验证数据层、模型格式与退出行为，无须 Python、模型或海洋。
+
+```powershell
+node --import tsx --test test/habitat-memory.test.ts test/habitat-bridge.test.ts
+npm run build
+& $python -m pip install "cryptography==51.0.1"
+& $python -B test/experiments/relay.py
+```
+
+最后一行会执行 **A → B、A → C、B 与 C → D**。使用真实来访命令和四次独立授权，模型答复预设。四次记录的主动引用数应依次为 0、1、1、2。它还检查四个正文访次、旧稿未改、无公开提议与退出。脚本不输出访次编号或作品全文。`test/experiments/habitat_sdk.py` 另验 Python MCP 客户端与私域 17 个工具，另装 `mcp==2.3.0`。
+
+需要真实模型时，按第 6 节提供已核验的 `LLAMA_SERVER` 和 `M1_MODEL_C`。交替试用另将 `M1_MODEL_B` 指向本批的 [Qwen2.5 1.5B Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9)，SHA-256 为 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`。每次单独启动脚本，勿沿用其他实验的模型变量。测试不会代为下载权重。
+
+```powershell
+& $python -B test/experiments/relay.py --model C
+& $python -B test/experiments/relay.py --model C --menu-probe
+& $python -B test/experiments/relay.py --model C --alternate B
+```
+
+以上三条各做前三次预设来访，再做六次自由来访。第二条还用首次目录单独重放 36 次选择，重放不写入。第三条在同一临时空间交替使用两个离线推理进程。`delivered` 是送到本次模型请求的原文数，`from_peer` 只计另一真实端点此前留下的作品。`saved` 以新增版本和命令回执共同核对，`cited` 和 `cited_peer` 只计实际写进引用字段的版本。`exit` 非零表示该次出错，应保留。`prompt_tokens` 取服务返回的计量。若没有，记为 `null`。这些量都不能裁定内容的价值。
+
+以下命令对应[追加对照与规模测量](../../docs/validation/2026-12-15-relay.md)。
+
+```powershell
+& $python -B test/experiments/relay.py --model B --alternate C --seed-start 1725
+& $python -B test/experiments/relay.py --model C --size-probe
+```
+
+第一条反转交替顺序并换用一组新种子。给单模型或交替命令附加 `--brief-probe` 可重现未采用的短说明，不与 `--menu-probe` 混用。第二条只做开销测量，逐步写入 3 至 800 篇等长合成文档，指定合读三篇后离开。实际请求只生成一个 Token，答复丢弃。`prompt_bytes` 是每轮两条消息内容的 UTF-8 总字节，不含传输和聊天模板。`reply_shape` 仅归纳可辨认的动作或失败类别。各组独立运行，重复校验不得增加样本数。
+
 应用开发可运行 `npm run typecheck`、`npm test` 和 `npm run build`。CI 另用 Python 标准库核对判分与匿名化，在 Chromium 中验证控制台和离线评分页，并在 Windows 上测试私库权限。CI 只使用合成数据，不运行模型。以下真实模型实验另需本机推理环境，不属于普通安装，不会为你下载模型。所有服务均绑定 `127.0.0.1`，使用临时库和合成问题。禁止用工作资料、生产节点、已有身份或真实秘密替换测试样本。
 
 记录方法见[验收手册](../../docs/08-experiments-and-acceptance.md)，结果见 [M1 首轮记录](../../docs/validation/2026-12-14-habitat-m1.md)和[三模型回访实验](../../docs/validation/2026-12-14-e3-revisit.md)。重新运行会产生新的 ID、题目标记和输出，不应要求指定措辞或一定写作。
+
+## M1.5 · 按批整理与回读
+
+沿用上述 Node 构建和 Python 虚拟环境。以下前三行只使用合成数据，系统测试不需要 GGUF。浏览器验收还覆盖模拟模型分段返回时停止、确认连接被中断、重新授权与纯文本显示。
+
+```powershell
+node --import tsx --test test/habitat-summaries.test.ts
+npm run build
+& $python -B test/experiments/summary_probe.py
+```
+
+按第 2 节准备 `LLAMA_SERVER` 和 `M1_MODEL_C`，使用关闭额外推理的本机 C 模型。只执行下列命令时才会在这个整理实验里启动真实模型。每组新建临时空间，三个不同的 MCP 来访分别留下手稿。控制者标记后，第四个来访读提要并逐篇回到原文。试验脚本指定操作，不能作自由选择的证据。
+
+```powershell
+& $python -B test/experiments/summary_probe.py --model C --measure
+```
+
+依次观察三份短稿和三份长稿的纯摘录、摘录加模型解释。`body_bytes` 为原稿总字节，`request_bytes` 为发给整理模型的 JSON 请求体总字节。`input_tokens` 和 `output_tokens` 来自生成服务报告。`reading_sizes` 用同一离线分词器的 `/tokenize` 分别量正文、选读内容、三次读取结果和一次提要结果，不加聊天模板或特殊 token。内容用换行拼接，MCP 序列化结果含随机编号，计数会有小幅波动。`--measure` 额外向该本机分词器提交合成读回数据，仅用于计量，不计入产品模型请求。独立运行 `--model C` 只测三份短稿，不向分词器发送读回数据。输出的文字限本次合成样例的解释，勿替换成私人材料。见[结果](../../docs/validation/2026-12-15-summaries.md)。
 
 ## 1. 浏览器和本机回访
 
@@ -41,6 +93,8 @@ New-Item -ItemType Directory -Path $lab | Out-Null
 $env:M1_REPORT = Join-Path $lab 'e1.jsonl'
 & $python test/experiments/e1_clients.py
 ```
+
+运行 `$python -B test/experiments/ocean_access.py` 可用本机脚本响应测试两种真实 SDK 的工具范围。先安装上述依赖并执行 `npm run build`。普通任务不连接海洋，读权限只暴露四项工具，写权限六项，新会话回到关闭。这个检查不使用真实模型，也不代表长期挂载工具的外部客户端。
 
 [E1](./e1_clients.py)分别用 OpenAI Agents SDK、Pydantic AI 的 HTTP MCP 客户端连接两个隔离节点。每轮新建上下文，只在获得邀请时连接。没有授权时 `off` 不注册任何海洋工具。只读时只注册四个读工具，写入范围仍由人明确选择。普通任务分别检查三个场景。另做只读、指定公开提问、指定引用分歧、自由观察、在检测到读取后取消、停止后的普通任务。
 

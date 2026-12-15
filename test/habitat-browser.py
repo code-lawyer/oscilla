@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Event, Thread
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -28,7 +30,8 @@ def free_port():
 
 
 def start(script, **variables):
-    return subprocess.Popen(["node", script], cwd=ROOT, env={**os.environ, **variables},
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HABITAT_SUMMARY_")}
+    return subprocess.Popen(["node", script], cwd=ROOT, env={**env, **variables},
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -39,8 +42,8 @@ def stop(proc):
     proc.wait(timeout=8)
 
 
-def service(data, port, target):
-    proc = start("dist/bridge/server.js", HABITAT_HOME=str(data), HABITAT_PORT=str(port), HABITAT_OCEAN=target)
+def service(data, port, target, **options):
+    proc = start("dist/bridge/server.js", HABITAT_HOME=str(data), HABITAT_PORT=str(port), HABITAT_OCEAN=target, **options)
     for _ in range(4):
         line = proc.stdout.readline()
         code = re.search(r"[0-9A-F]{4}(?:-[0-9A-F]{4}){4}", line)
@@ -76,6 +79,31 @@ def enter(page, code, create=True):
     expect(page.locator("#pass")).to_have_value("")
     expect(page.locator("#usage")).to_contain_text("保留到删除")
     expect(page.locator("#activity")).to_contain_text("Agent 访问中 0")
+
+
+def check_first_entry_retry(page, code):
+    """Once the service accepts the signature, a reload must not orphan the new space."""
+    created = []
+
+    def drop_response(route):
+        reply = route.fetch(max_retries=0)
+        assert reply.status == 200
+        created.append(reply.json()["space"])
+        route.abort("failed")
+
+    page.route("**/control/enter", drop_response, times=1)
+    click(page, "初次来访")
+    page.locator("#space-name").fill("潮汐手记")
+    page.locator("#pass").fill(code)
+    page.locator("#enter").click()
+    expect(page.locator("#gate-error")).not_to_be_empty()
+    assert len(created) == 1
+    page.reload()
+    expect(page.locator("#space-list option")).to_have_count(1)
+    expect(page.locator("#space-list")).to_contain_text("待确认")
+    with page.expect_response("**/control/enter") as result:
+        enter(page, code, create=False)
+    assert result.value.json()["space"] == created[0]
 
 
 PLAN = "PLAN-845 <b>待复核</b> 核查每次读数的原始记录。"
@@ -391,6 +419,204 @@ def check_newlines(page):
     click(page, "关闭窗口")
 
 
+def check_memory_relay(page):
+    """Use the real control UI and a synthetic pair of sources. No model or network service required."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    for n in (1, 2):
+        click(page, "记忆导航")
+        click(page, "写一份记忆")
+        page.locator("[name=name]").fill("合读手稿" + str(n))
+        page.locator(".optional-tags summary").click()
+        page.locator("textarea[name=tags]").fill("钟声合读")
+        page.locator("textarea[name=body]").fill(f"来源 {n} <img src='/do-not-render'>")
+        click(page, "保存到本机")
+        expect(page.locator(".memory-origin")).to_contain_text("本次来访")
+    click(page, "记忆导航")
+    click(page, "近期")
+    page.locator(".guide-topics summary").click()
+    click(page, "#钟声合读")
+    expect(page.locator(".guide-rows .row")).to_have_count(2)
+    for n in (1, 2):
+        page.get_by_role("checkbox", name=re.compile(f"合读 合读手稿{n}")).check()
+    click(page, "合读并另写（2）")
+    expect(page.locator(".memory-material")).to_have_count(2)
+    expect(page.locator(".memory-material img")).to_have_count(0)
+    expect(page.locator(".memory-material input:checked")).to_have_count(0)
+    page.get_by_role("checkbox", name=re.compile("引用这版《合读手稿2")).check()
+    body = "# 两种猜想\n\n    第一行保留缩进  \n第二行\n"
+    page.locator("textarea[name=body]").fill(body)
+    click(page, "保存到本机")
+    expect(page.locator(".memory-origin")).to_contain_text("引用 1 篇")
+    expect(page.locator("article.reading")).to_have_text(body)
+    with page.expect_download() as event:
+        click(page, "下载 Markdown")
+    result = event.value
+    assert re.fullmatch(r"oscilla-memory-\d{4}-\d\d-\d\d-[\w-]{10}\.md", result.suggested_filename)
+    text = result.path().read_bytes().decode("utf-8")
+    head, doc = text.split("\n---\n", 1)
+    assert doc == body and "writer: control" in head and "body_visit: stay_" in head
+    assert head.count('"entry_id"') == 1 and "来源" not in text
+    page.set_viewport_size({"width": 390, "height": 844})
+    click(page, "查看接力")
+    expect(page.locator("dialog")).to_contain_text("合读手稿2")
+    expect(page.locator("dialog")).not_to_contain_text("合读手稿1")
+    assert page.locator("dialog").evaluate("e => e.scrollWidth <= e.clientWidth")
+    capture(page, "relay-mobile")
+    page.locator("dialog .row .open").first.click()
+    expect(page.locator("article.reading")).to_contain_text("来源 2")
+    click(page, "查看接力")
+    expect(page.locator("dialog")).to_contain_text("引用这版的当前作品")
+    page.locator("dialog .row .open").first.click()
+    expect(page.locator("article.reading")).to_have_text(body)
+    click(page, "← 返回")
+    expect(page.locator(".guide-rows")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    capture(page, "guide-mobile")
+    click(page, "接力观察")
+    expect(page.locator(".relay-totals")).to_contain_text("1 条可回读的引用")
+    expect(page.locator(".relay-list .row")).to_have_count(1)
+    expect(page.locator("#paper")).not_to_contain_text("两种猜想")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    capture(page, "observation-mobile")
+    page.locator(".relay-list .row .open").first.click()
+    expect(page.locator("article.reading")).to_have_text(body)
+    click(page, "← 返回")
+    expect(page.locator(".relay-list .row")).to_have_count(1)
+    click(page, "多源汇合")
+    expect(page.locator(".relay-list")).to_contain_text("暂无")
+    click(page, "返回导航")
+    expect(page.locator(".guide-rows .row")).to_have_count(2)
+
+
+def check_summaries(page):
+    """The ordinary console must work without any model configured."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    click(page, "记忆整理")
+    page.get_by_label("按完整标签筛选").fill("钟声合读")
+    click(page, "筛选")
+    rows = page.locator(".summary-queue .row")
+    expect(rows).to_have_count(2)
+    expect(page.locator("#paper")).not_to_contain_text("do-not-render")
+    expect(page.locator("#paper select[name=method]")).to_have_count(0)
+    preview = page.get_by_role("button", name="预览整理", exact=True)
+    expect(preview).to_be_disabled()
+    for n in (1, 2):
+        page.get_by_role("checkbox", name=f"整理 合读手稿{n}.md", exact=True).check()
+    preview.click()
+    expect(page.locator("dialog")).to_contain_text("模型请求 0 次")
+    expect(page.locator("dialog")).not_to_contain_text("do-not-render")
+    expect(page.locator("dialog")).to_contain_text("合读手稿2")
+    click(page, "取消")
+    expect(rows).to_have_count(2)
+    preview.click()
+    capture(page, "summaries-preview")
+    click(page, "确认本次整理")
+    cards = page.locator(".summary-card")
+    expect(cards).to_have_count(2)
+    expect(cards.first).to_contain_text("原文摘录")
+    expect(cards.first).to_contain_text("来源 2 <img")
+    expect(cards.first).to_contain_text("本次来访")
+    expect(page.locator(".summary-card img")).to_have_count(0)
+    capture(page, "summaries")
+    cards.first.get_by_role("button", name="回读原文").click()
+    expect(page.locator("article.reading")).to_contain_text("来源 2")
+    click(page, "← 返回")
+    expect(cards).to_have_count(2)
+    page.set_viewport_size({"width": 360, "height": 820})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    capture(page, "summaries-mobile")
+    cards.first.get_by_role("button", name="撤回提要").click()
+    click(page, "确认撤回")
+    expect(cards).to_have_count(1)
+    expect(cards.first).to_contain_text("来源 1")
+    page.get_by_role("button", name=re.compile("待整理.*1")).click()
+    expect(rows).to_have_count(1)
+    rows.first.locator("button.open").click()
+    expect(page.locator("article.reading")).to_contain_text("来源 2")
+
+
+def check_model_summary(page, folder, target, local_port):
+    """Opt-in only. Hold the first response mid-stream and observe a real socket cancellation."""
+    started, aborted = Event(), Event()
+    requests = []
+
+    class Processor(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.connection.settimeout(8)
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if len(requests) == 1:
+                self.wfile.write(b"{")
+                started.set()
+                try:
+                    if not self.connection.recv(1):
+                        aborted.set()
+                except ConnectionResetError:
+                    aborted.set()
+                return
+            self.wfile.write(json.dumps({"choices": [{"finish_reason": "stop",
+                "message": {"content": "作者记录了两次钟声。<img src='/never-render'>"}}]}).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Processor) as server:
+        thread = Thread(target=server.serve_forever, args=(.05,), daemon=True)
+        thread.start()
+        proc = None
+        try:
+            proc, code = service(folder / "summary-home", local_port, target,
+                                 HABITAT_SUMMARY_PORT=str(server.server_port), HABITAT_SUMMARY_MODEL="browser-model")
+            page.goto("http://127.0.0.1:" + str(local_port))
+            page.wait_for_function("document.querySelector('#entrance').onsubmit !== null")
+            enter(page, code)
+            click(page, "记忆导航")
+            click(page, "写一份记忆")
+            page.locator("[name=name]").fill("未提交的题名")
+            page.locator("textarea[name=body]").fill("我听到过两次钟声。")
+            click(page, "保存到本机")
+            expect(page.locator(".memory-origin")).to_contain_text("本次来访")
+            click(page, "记忆整理")
+            for n in range(2):
+                select = page.locator("#paper select[name=method]")
+                expect(select).to_have_value("extract")
+                select.select_option("model")
+                page.locator(".summary-queue input").check()
+                click(page, "预览整理")
+                expect(page.locator("dialog")).to_contain_text("browser-model")
+                expect(page.locator("dialog")).to_contain_text("127.0.0.1:" + str(server.server_port))
+                expect(page.locator("dialog")).to_contain_text("模型请求 1 次")
+                expect(page.locator("dialog")).to_contain_text("增加阅读开销")
+                click(page, "确认本次整理")
+                expect(page.locator("dialog")).to_be_visible()
+                assert len(requests) == n
+                page.locator("dialog input[type=checkbox]").check()
+                click(page, "确认本次整理")
+                if n == 0:
+                    assert started.wait(4)
+                    click(page, "停止整理")
+                    assert aborted.wait(4)
+                    expect(page.locator(".summary-queue .row")).to_have_count(1)
+                    expect(page.locator(".summary-card")).to_have_count(0)
+            expect(page.locator(".interpretation")).to_contain_text("模型提要 · 未核实")
+            expect(page.locator(".interpretation")).to_contain_text("作者记录了两次钟声。")
+            expect(page.locator(".interpretation img")).to_have_count(0)
+            assert len(requests) == 2
+            for body in requests:
+                assert json.loads(body["messages"][1]["content"]) == {"state": "unreviewed", "原文": "我听到过两次钟声。"}
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            capture(page, "summary-model-mobile")
+            click(page, "结束访问")
+            expect(page.locator("#threshold")).to_be_visible()
+        finally:
+            if proc:
+                stop(proc)
+            server.shutdown()
+            thread.join()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="oscilla-browser-") as work, sync_playwright() as engine:
         folder = Path(work)
@@ -431,7 +657,7 @@ def main():
             click(page, "关闭窗口")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.set_viewport_size({"width": 1440, "height": 900})
-            enter(page, code)
+            check_first_entry_retry(page, code)
             capture(page, "welcome")
             if os.getenv("M1_LIVE_VISIT") == "1":
                 visit_model(page, local_port, "free")
@@ -663,16 +889,23 @@ def main():
             check_history(page)
             check_metadata(page)
             check_newlines(page)
+            check_memory_relay(page)
+            check_summaries(page)
             click(page, "空间设置")
             page.locator("input[name=confirm]").fill("潮汐手记")
             page.locator("dialog input[type=checkbox]").check()
             click(page, "永久关闭空间")
             expect(page.locator("#threshold")).to_be_visible()
             expect(page.locator("#space-list option")).to_have_count(1)
+            stop(local)
+            local = None
+            local_port = free_port()
+            url = "http://127.0.0.1:" + str(local_port)
+            check_model_summary(page, folder, target, local_port)
             assert len(ocean(target)) == 1
             assert not failures, failures
             assert not outside, outside
-            print("PASS: two browser runs, server restart, signed return, edit, compare, mark, export, approval, fork, erasure; no outside requests.")
+            print("PASS: restart, return, edit, compare, mark, approval, fork, relay, Markdown, erasure, summaries, model consent, cancellation and retry. No outside requests.")
         except Exception:
             if page and not page.is_closed():
                 capture(page, "failure")
