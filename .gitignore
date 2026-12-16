@@ -1,6 +1,6 @@
 node_modules/
 .vercel/
-/web/public/chart.svg
+/web/public/llms.txt
 .env.*
 !.env.example
 dist/

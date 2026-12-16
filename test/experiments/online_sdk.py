@@ -1,4 +1,4 @@
-"""Opt-in HTTPS smoke test for a deployed atlas. No default network target."""
+"""Opt-in HTTPS smoke test for public project notes. No default network target."""
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
@@ -48,9 +48,17 @@ async def visitor(site, ticket=None):
 
 
 async def public(site):
+    site = check_site(site)
+    async with httpx2.AsyncClient(trust_env=False, proxy=os.environ.get("OSCILLA_TEST_HTTPS_PROXY"),
+                                 follow_redirects=False, timeout=20) as http:
+        response = await http.get(site + "/llms.txt")
+        assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain")
+        brief = response.content.decode("utf8")
+        assert brief.count("\n### ") == 6 and "用户的明确授权" in brief
     async with visitor(site) as call:
         rooms = (await call("discover"))["items"]
-        assert len(rooms) == 3 and not any(c["writable"] for c in rooms)
+        assert [c["space"] for c in rooms] == ["project", "sources", "access"]
+        assert not any(c["writable"] for c in rooms)
         works = set()
         for room in rooms:
             space = room["space"]
@@ -59,10 +67,11 @@ async def public(site):
             for item in visit["items"]:
                 work = await call("read", space=space, entry_id=item["id"], revision=item["head"])
                 assert work["body"] and work["name"] == item["name"]
+                assert "### " + item["name"] + "\n\n" + work["body"] in brief
                 works.add(work["entry_id"])
             await call("leave", space=space)
         assert len(works) == 6
-        print("PASS public HTTPS MCP, discovery, 3 spaces, 6 exact works and leave")
+        print("PASS HTTPS, 3 public topics, 6 exact plain-text and MCP records, read only")
 
 
 if __name__ == "__main__":

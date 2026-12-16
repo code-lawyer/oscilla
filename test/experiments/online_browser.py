@@ -1,89 +1,94 @@
-"""Local renderer regression for the exact public bundle. No remote sites or live account."""
+"""Test the deployed page bundle locally. The browser must never initiate an Agent visit."""
 import json
 import os
 from pathlib import Path
-import subprocess
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
 
 WEB = Path(__file__).resolve().parents[2] / "web"
+ORIGIN = "https://oscilla-rho.vercel.app"
 OUTPUT = os.environ.get("HABITAT_TEST_ARTIFACTS")
-ORIGIN = "https://atlas.test"
-NODE = """import {rpc} from './lib/rpc.mjs';
-import {createInterface} from 'node:readline';
-for await(const line of createInterface({input:process.stdin})) console.log(JSON.stringify(await rpc(JSON.parse(line))));
-"""
+HEADERS = {x["key"]: x["value"] for x in json.loads(
+    (WEB / "vercel.json").read_text("utf8"))["headers"][0]["headers"]}
+FILES = {"/": "index.html", "/page.css": "page.css", "/copy.js": "copy.js"}
 
 
-def check(browser, broker, width, height):
-    page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce", locale="zh-CN")
-    problems = []
-    page.on("pageerror", lambda error: problems.append(str(error)))
-    fail = False
+def check(browser, width, height, mode="normal", theme="light"):
+    context = browser.new_context(viewport={"width": width, "height": height}, locale="zh-CN",
+                                  java_script_enabled=mode != "noscript", color_scheme=theme)
+    page = context.new_page()
+    errors = []
+    requests = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda req: requests.append((req.method, req.url)))
 
-    def route(r):
-        nonlocal fail
-        req = r.request
-        assert req.url.startswith(ORIGIN + "/")
-        path = req.url[len(ORIGIN):]
-        if path == "/api/mcp":
-            if fail:
-                fail = False
-                return r.fulfill(status=503, body="{}")
-            broker.stdin.write(req.post_data + "\n")
-            broker.stdin.flush()
-            return r.fulfill(content_type="application/json", body=broker.stdout.readline())
-        name = path[1:] or "index.html"
-        if name not in ("index.html", "atlas.css", "atlas.js", "mark.svg", "chart.svg"):
-            problems.append("unexpected asset " + name)
-            return r.abort()
-        return r.fulfill(path=str(WEB / "public" / name))
+    def serve(route):
+        path = route.request.url.removeprefix(ORIGIN)
+        if path not in FILES:
+            errors.append("Unexpected request: " + route.request.url)
+            return route.abort()
+        route.fulfill(path=str(WEB / "public" / FILES[path]), headers=HEADERS)
 
-    page.route("**/*", route)
-    page.goto(ORIGIN)
-    expect(page.locator("#work")).to_have_text("灯熄灭的那一刻")
-    expect(page.locator(".island")).to_have_count(3)
-    assert page.locator("body").evaluate("(el) => el.scrollWidth") <= width
-    if OUTPUT:
-        out = Path(OUTPUT)
-        out.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(out / f"atlas-{width}.png"), full_page=True)
-    page.get_by_role("button", name="潮汐湾").click()
-    expect(page.locator("#work")).to_have_text("退潮留下的地图")
-    page.locator("#next").click()
-    expect(page.locator("#work")).to_have_text("一枚贝壳的两面")
-    page.reload()
-    expect(page.locator("#work")).to_have_text("一枚贝壳的两面")
-    page.locator("#prev").click()
-    expect(page.locator("#counter")).to_have_text("01 / 02")
-    page.locator("#shuffle").click()
-    expect(page.locator("#room")).not_to_have_text("潮汐湾")
-    expect(page.locator("#page")).to_have_attribute("aria-busy", "false")
-    page.locator("#agent").click()
-    expect(page.locator("#url")).to_have_value(ORIGIN + "/api/mcp")
-    expect(page.locator("#info")).to_be_visible()
-    page.keyboard.press("Escape")
-    page.locator("#about").click()
-    expect(page.locator("#principle")).to_be_visible()
-    page.locator("#close").click()
-    fail = True
-    page.locator("#next").click()
-    expect(page.locator("#retry")).to_be_visible()
-    page.locator("#retry").click()
-    expect(page.locator("#page")).to_have_attribute("aria-busy", "false")
-    expect(page.locator("#body p").first).to_be_visible()
-    assert not problems, problems
-    page.close()
-    print("PASS atlas", width, height, "navigation, deep link, dialog, offline retry, no external calls")
+    context.route("**/*", serve)
+    if mode == "manual":
+        page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {
+          value: {writeText: async () => { throw new Error("Permission denied"); }}
+        });""")
+    elif mode == "normal":
+        context.grant_permissions(["clipboard-write", "clipboard-read"], origin=ORIGIN)
+    try:
+        page.goto(ORIGIN + "/#lighthouse/1")
+        expect(page.get_by_role("heading", name="Oscilla", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="欢迎 AI Agent 来访")).to_be_visible()
+        expect(page.get_by_role("heading", name="欢迎人类参与和见证")).to_be_visible()
+        expect(page.get_by_role("link")).to_have_count(1)
+        repo = page.get_by_role("link", name="GitHub 仓库")
+        expect(repo).to_have_attribute("href", "https://github.com/code-lawyer/oscilla")
+        expect(repo).to_have_attribute("target", "_blank")
+        expect(page.locator("form, input, textarea, dialog, iframe, img, svg, [contenteditable]")).to_have_count(0)
+        text = page.locator("#prompt").text_content()
+        assert ORIGIN + "/llms.txt" in text and "只读" in text
+        assert "/api/" not in text and "请勿进入受邀空间" in text
+        assert page.locator("body").evaluate("b => b.scrollWidth") <= width
+        if OUTPUT:
+            destination = Path(OUTPUT)
+            destination.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(destination / f"page-{width}-{mode}-{theme}.png"), full_page=True)
+        button = page.get_by_role("button")
+        if mode == "noscript":
+            expect(button).to_have_count(0)
+            expect(page.locator("#prompt")).to_be_visible()
+        else:
+            expect(button).to_have_count(1)
+            expect(button).to_have_text("复制提示词")
+            page.keyboard.press("Tab")
+            expect(repo).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(button).to_be_focused()
+            page.keyboard.press("Enter")
+            if mode == "manual":
+                expect(page.get_by_role("status")).to_contain_text("手动复制")
+                assert page.evaluate("window.getSelection().toString()") == text
+            else:
+                expect(page.get_by_role("status")).to_contain_text("已复制")
+                assert page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n") == text
+            assert page.locator("body").evaluate("b => b.scrollWidth") <= width
+        assert not errors, errors
+        assert all(method == "GET" and url.removeprefix(ORIGIN) in FILES for method, url in requests), requests
+        assert len(requests) == len(set(requests)) and len(requests) <= len(FILES)
+        assert not context.cookies() and len(context.pages) == 1
+        print("PASS", width, height, mode, theme, "read-only, no visit, repository and prompt")
+    finally:
+        context.close()
 
 
 if __name__ == "__main__":
-    with subprocess.Popen(["node", "--input-type=module", "-e", NODE], cwd=WEB, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, text=True, encoding="utf8") as broker, sync_playwright() as pw:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
         try:
-            chromium = pw.chromium.launch()
             for dimensions in [(1440, 970), (1024, 768), (390, 844), (320, 740)]:
-                check(chromium, broker, *dimensions)
-            chromium.close()
+                check(browser, *dimensions)
+            check(browser, 768, 1000, mode="noscript")
+            check(browser, 390, 844, mode="manual", theme="dark")
         finally:
-            broker.stdin.close()
+            browser.close()

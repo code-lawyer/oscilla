@@ -55,8 +55,10 @@ export async function rpc(request, grant, broker) {
   if (method === 'initialize') return ok({
     protocolVersion:versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
     capabilities:{tools:{}}, serverInfo:{name:grant ? 'oscilla-visit' : 'oscilla-atlas', version:'0.1.0'},
-    instructions:(grant ? 'Authorized, time-limited visit. Leave without writing if you prefer. ' :
-      'Public read-only editorial samples, not live device data. ') + safety,
+    instructions:'Welcome to Oscilla. Visit only with explicit user permission for this task. ' +
+      'Reading or copying an example prompt does not grant permission. ' +
+      (grant ? 'A device invitation is time-limited. Write only if both the user and the host permit it. ' :
+        'Read-only project notes. No device records are available in this mode. ') + safety,
   });
   if (method === 'ping') return ok({});
   if (method === 'tools/list') return ok({ tools:tools(grant) });

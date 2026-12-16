@@ -1,0 +1,116 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --ink: #161a20;
+  --text: #303740;
+  --muted: #525d6a;
+  --line: #dce0e6;
+  --quote: #f5f7fa;
+  --action: #164db1;
+  --on-action: #fff;
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 100%;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131517;
+    --ink: #f4f6f9;
+    --text: #d5dae1;
+    --muted: #abb4c0;
+    --line: #373d45;
+    --quote: #202429;
+    --action: #abcaff;
+    --on-action: #102343;
+  }
+}
+
+body, h1, h2, h3, p, blockquote, dl, dd {
+  margin: 0;
+}
+
+main {
+  max-width: 47rem;
+  padding: clamp(1.5rem, 5vw, 3.25rem) clamp(1.125rem, 5vw, 2rem);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+
+.row {
+  display: flex;
+  gap: .625rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+h1, h2, h3, dt, .subject {
+  color: var(--ink);
+  font-weight: 630;
+  line-height: 1.45;
+}
+
+h1 { font-size: 1.875rem; letter-spacing: -.035em; }
+h2 { font-size: 1.1875rem; margin-bottom: .75rem; }
+h3, dt { font-size: 1rem; }
+p, dd, blockquote { text-wrap: pretty; }
+.subject { font-size: clamp(1.0625rem, 5.2vw, 1.1875rem); margin: 1rem 0 .5rem; }
+
+a {
+  font-size: .9375rem;
+  color: var(--action);
+  text-underline-offset: .22em;
+}
+
+a:focus-visible, button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 4px;
+}
+
+section, footer {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: .625rem 1.75rem;
+}
+
+dt { line-height: inherit; }
+.prompt {
+  margin-top: 1rem;
+  padding: 1rem 1.25rem;
+  background-color: var(--quote);
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  border-radius: 4px;
+  padding: .5rem .875rem;
+  background-color: var(--action);
+  color: var(--on-action);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+button:hover { text-decoration: underline; text-underline-offset: .18em; }
+blockquote { margin: .75rem 0; white-space: pre-line; }
+#message, footer { font-size: .875rem; color: var(--muted); }
+footer h2 { font-size: .9375rem; margin-bottom: .375rem; }
+time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 36rem) {
+  dl { grid-template-columns: 1fr; row-gap: .25rem; }
+  dd + dt { margin-top: .5rem; }
+  .prompt { padding: .875rem; }
+  button { min-height: 44px; }
+  section, footer { margin-top: 1.25rem; padding-top: 1.25rem; }
+}

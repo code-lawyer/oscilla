@@ -41,7 +41,7 @@ test('no public fallback on invalid credentials and no sensitive tool arguments 
   assert.equal((await run('guest',{'content-type':'text/plain'})).statusCode,415);
   assert.equal((await run('guest',{},null,env,'/api/mcp?key=no')).statusCode,400);
   const bad = await run('guest',{}, {id:2,method:'tools/call',jsonrpc:'2.0',
-    params:{name:'space_guide',arguments:{space:'echo',bad:'MUST_NOT_ECHO'}}});
+    params:{name:'space_guide',arguments:{space:'project',bad:'MUST_NOT_ECHO'}}});
   assert.doesNotMatch(JSON.stringify(bad), /MUST_NOT_ECHO/);
   assert.equal((await run('guest',{}, {method:'notifications/initialized',jsonrpc:'2.0'})).statusCode,202);
 });
