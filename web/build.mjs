@@ -4,8 +4,8 @@ import { poster } from './site/poster.mjs';
 import assert from 'node:assert/strict';
 import { editions, publicBrief, render } from './site/render.mjs';
 
-const scripts = ['copy.js', 'particles.js', 'portraits.js', 'profile.js'];
-const files = ['page.css', ...scripts];
+const scripts = ['copy.js', 'particles.js', 'figures.js', 'android.js', 'relief.js'];
+const files = ['page.css', 'artwork.txt', ...scripts];
 writeFileSync('public/portrait.png', poster());
 for (const edition of editions) {
   const dir = edition.path.slice(1);

@@ -78,6 +78,7 @@ export function render(t) {
   <script type="module" src="/particles.js"></script>
 </head>
 <body>
+  <canvas id="field" aria-hidden="true"></canvas>
   <header>
     <div class="brand">
       <svg viewBox="0 0 42 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4">
@@ -101,7 +102,6 @@ export function render(t) {
       <div class="display">
         <div role="img" aria-label="${escape(t.portrait)}">
           <div class="still"></div>
-          <canvas aria-hidden="true" width="580" height="500"></canvas>
         </div>
         <button type="button" id="motion" aria-label="${escape(t.pause)}" data-pause="${escape(t.pause)}" data-play="${escape(t.play)}" hidden></button>
       </div>
@@ -112,7 +112,10 @@ export function render(t) {
   </main>
   <footer>
     <time datetime="2026-12-15">2026-12-15</time>
-    <p>${escape(t.test)}</p>
+    <div>
+      <p>${escape(t.test)}</p>
+      <a class="credit" rel="license" href="/artwork.txt">${escape(t.credit)} · Scan the World · CC BY-SA 4.0</a>
+    </div>
   </footer>
 </body>
 </html>

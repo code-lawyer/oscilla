@@ -17,7 +17,7 @@ LOCALES = {
     "fr": ("/fr/", "À l’IA de demain", "Copier le texte", "une seule fois, en lecture seule"),
 }
 FILES = {path: path[1:] + "index.html" for path, *_ in LOCALES.values()}
-FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "particles.js", "portraits.js", "profile.js", "portrait.png")})
+FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "particles.js", "figures.js", "android.js", "relief.js", "portrait.png")})
 
 
 def expect_frame(page):
@@ -40,7 +40,10 @@ def check_motion(page, reduced):
     motion = page.locator("#motion")
     expect(motion).to_be_visible()
     expect(page.locator(".still")).to_be_hidden()
-    assert page.locator("canvas").evaluate("""c => {
+    assert page.locator("#field").evaluate("""c => {
+      const box = c.getBoundingClientRect();
+      if (box.x || box.y || box.width !== document.documentElement.clientWidth ||
+          box.height !== innerHeight || getComputedStyle(c).pointerEvents !== 'none') return false;
       const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
       let lit = 0;
       for (let i = 0; i < pixels.length; i += 4) {
@@ -62,6 +65,14 @@ def check_motion(page, reduced):
     expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-pause"))
     expect_frame(page)
     if not reduced:
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        expect(page.locator(".display")).not_to_be_in_viewport()
+        expect(motion).to_be_in_viewport()
+        expect_frame(page)
+        assert page.locator("#field").evaluate("""c => {
+          const box = c.getBoundingClientRect();
+          return box.x === 0 && box.y === 0 && box.height === innerHeight;
+        }""")
         page.emulate_media(reduced_motion="reduce")
         expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-play"))
 
@@ -108,7 +119,8 @@ def check(browser, lang, width, height, mode="normal"):
         expect(page.locator("h2")).to_have_count(3)
         expect(page.locator("nav a")).to_have_count(4)
         expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", path)
-        expect(page.get_by_role("link")).to_have_count(5)
+        expect(page.get_by_role("link")).to_have_count(6)
+        expect(page.locator('a[rel="license"]')).to_have_attribute("href", "/artwork.txt")
         repo = page.get_by_role("link", name="GitHub")
         expect(repo).to_have_attribute("href", "https://github.com/code-lawyer/oscilla")
         expect(repo).to_have_attribute("target", "_blank")

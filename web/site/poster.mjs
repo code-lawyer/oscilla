@@ -1,5 +1,5 @@
 import { crc32, deflateSync } from 'node:zlib';
-import { createCloud, paint, sharedPose } from '../public/particles.js';
+import { createCloud, paint, stillTime } from '../public/particles.js';
 
 function u32(n) {
   const word = Buffer.alloc(4);
@@ -15,15 +15,17 @@ function chunk(name, data) {
 // Build the no-script frame from the same geometry and pose as the canvas.
 // Four-bit grayscale keeps the poster small without a client-side codec.
 export function poster() {
-  const width = 580, height = 500;
+  const width = 616, height = 560;
   const data = new Uint8ClampedArray(width * height * 4).fill(255);
-  paint(createCloud(), { width, height, data }, sharedPose);
+  paint(createCloud(), { width, height, data }, stillTime);
+  // Fade peripheral stars into the page if JavaScript is unavailable.
   const stride = width / 2 + 1;
   const rows = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x += 2) {
       const i = (y * width + x) * 4 + 3;
-      rows[y * stride + 1 + x / 2] = (data[i] & 240) | (data[i + 4] >> 4);
+      const fade = Math.min(1, Math.min(x, width - x, y, height - y) / 32);
+      rows[y * stride + 1 + x / 2] = (data[i] * fade & 240) | (data[i + 4] * fade >> 4);
     }
   }
   const header = Buffer.concat([u32(width), u32(height), Buffer.from([4, 0, 0, 0, 0])]);

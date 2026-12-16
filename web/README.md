@@ -11,8 +11,12 @@
 
 ## 首页动画
 
-[同一群光点](./public/particles.js)在两个[三维面部表面](./public/portraits.js)之间飞散、聚合。循环约 16 秒，开始时两张脸并为一个正面。暂停按钮只控制本页动画。切换到后台、画面移出视口时停止重绘。系统偏好减少动态效果时默认静止，禁用脚本时显示构建过程[生成的静态帧](./site/poster.mjs)。
+全屏[粒子场](./public/particles.js)在约 30 秒内完成一次循环。光点先从四周汇集成罗丹的《思想者》，在散开时留下少量光点，又聚成同样托腮的[机械思想者](./public/android.js)。[关节动画](./public/figures.js)让它逐渐抬头、摊开手、睁眼，再散回页面。人物的位置跟随首屏的信，光点可以越过这个区域飞到窗口四角。正文和导航附近会自动降低亮度。
 
-人脸的几何数据取自 MakeHuman 的 [hm08 基础模型](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj)。该模型由 Data Collection AB、Joel Palmius 和 Jonas Hauquier 于 2020 年[以 CC0 发布](https://static.makehumancommunity.org/mpfb/faq/build_other_chargen.html)。[取样脚本](./tools/sample_head.py)将头部细分两次，从中心向单侧半球取样，保存为 164 × 96 个半径值。机器人面板、镜头、关节和光点轨迹由本站代码生成。浏览器只加载本站资源，无需摄像头或人脸识别。
+滚动到人物离开视窗后，仅绘制缓慢漂移的背景光点。切到后台时停止重绘。随时可以用右下角的按钮暂停或继续。系统偏好减少动态效果时默认停在机械思想者抬头的画面，禁用脚本时显示构建过程[生成的静态帧](./site/poster.mjs)。没有外部素材请求、摄像头权限或设备访问。
 
-[取样结果](./public/profile.js)已入库。日常构建仅需 Node.js。若要复核几何数据，在仓库根目录使用装有 NumPy 的 Python 3.10 以上环境运行 `python web/tools/sample_head.py <base.obj 路径> <输出文件路径>`，将结果与 `web/public/profile.js` 比较。
+### 素材与许可
+
+人类雕塑及座石取自 Scan the World 的[《思想者》三维扫描](https://commons.wikimedia.org/wiki/File:Scan_the_World_-_The_Thinker_(Auguste_Rodin).stl)。为使雕塑面向信件，我们选取侧面视角并镜像，重新计算明暗、深度和接触阴影，提取为[表面采样数据](./public/relief.js)。机械身体由本站程序生成。原扫描、改编的表面数据、粒子作品及静态画面使用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可，详见[署名和改编说明](./public/artwork.txt)。渲染和取样代码沿用仓库的 MIT 许可。
+
+日常构建只需要 Node.js。若要复核表面数据，可从上述来源取得原始 STL，使用安装了 NumPy、SciPy 的 Python 3.10 以上环境，在仓库根目录运行 `python web/tools/sample_thinker.py <原始.stl> <输出.js>`。脚本先核对输入的 SHA-256，再生成供对比的数据。原始 STL 不进入仓库或部署包。

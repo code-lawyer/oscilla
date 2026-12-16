@@ -152,41 +152,45 @@ h1 {
 .signature { margin-top: 1.5rem; font-size: 1rem; }
 .signature::before { content: ""; width: 2.1rem; height: 1px; background: currentColor; }
 
-/* The static frame and live particle field share the same bounds. */
+/* The canvas covers the viewport. Only the destination belongs to the grid. */
+#field {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+/* Static points extend beyond the poster when scripts or canvas are unavailable. */
+body:has(.still:not([hidden])) #field {
+  background:
+    radial-gradient(circle at 47% 23%, #fff8, #fff2 1px, transparent 3px) 0 0 / 251px 189px,
+    radial-gradient(circle at 17% 77%, #fff7, transparent 1px) 0 0 / 83px 107px,
+    radial-gradient(circle at 21% 51%, #fff6, transparent 1px) 0 0 / 127px 71px,
+    radial-gradient(circle at 72% 17%, #fff5, transparent 1.5px) 0 0 / 161px 139px,
+    radial-gradient(circle at 65% 87%, #fff4, transparent 1px) 0 0 / 89px 59px;
+}
 .display {
   position: relative;
-  aspect-ratio: 1.16;
+  aspect-ratio: 1.1;
   width: 100%;
-  isolation: isolate;
   align-self: center;
 }
-.display::before, .display::after {
-  content: "";
-  position: absolute;
-  inset: 7% 2%;
-  z-index: -1;
-  opacity: .44;
-  --plus: linear-gradient(var(--ink) 0 0);
-  background:
-    var(--plus) left 0 top 6px/13px 1px, var(--plus) left 6px top 0/1px 13px,
-    var(--plus) right 0 top 6px/13px 1px, var(--plus) right 6px top 0/1px 13px,
-    var(--plus) left 0 bottom 6px/13px 1px, var(--plus) left 6px bottom 0/1px 13px;
-  background-repeat: no-repeat;
-}
-.display::after {
-  opacity: .3;
-  background: repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 5%) center/100% 5px no-repeat;
-}
-canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .still {
   position: absolute;
   inset: 0;
   background: url("/portrait.png") center / contain no-repeat;
 }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  /* Leave the stars visible on startup without flashing the final pose. */
+  .still { animation: wait-for-canvas 1s step-end; }
+  @keyframes wait-for-canvas { from { opacity: 0; } }
+}
 #motion {
-  position: absolute;
-  right: calc(2% - 1rem);
-  bottom: calc(7% - 1rem);
+  position: fixed;
+  z-index: 3;
+  right: max(.75rem, env(safe-area-inset-right));
+  bottom: max(.75rem, env(safe-area-inset-bottom));
   width: 2.75rem;
   height: 2.75rem;
   display: grid;
@@ -196,6 +200,9 @@ canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%
 #motion::before { content: ""; width: 5px; height: 13px; border-inline: 3px solid; }
 #motion.paused::before { width: 0; height: 0; border: 7px solid transparent; border-left: 11px solid currentColor; border-right: 0; }
 #motion:hover { color: var(--ink); }
+#motion:focus-visible { outline-offset: -3px; }
+.credit { display: block; margin-top: .25rem; font-size: .8125rem; }
+.credit:hover { text-decoration: underline; text-underline-offset: .2rem; }
 
 section {
   border-top: 1px solid var(--rule);
@@ -290,7 +297,8 @@ time { white-space: nowrap; }
   :lang(fr) > .words h1 { font-size: clamp(1.95rem, 10.3vw, 3.75rem); }
   .address, .dedication { max-width: 31em; font-size: 1.0625rem; line-height: 1.8; }
   .signature { margin-top: 1rem; font-size: .9375rem; }
-  .display { width: min(100%, 27rem); margin: .5rem auto 1.5rem; }
+  .display { width: min(100%, 27rem); aspect-ratio: .98; margin: .5rem auto 1.5rem; }
+  #motion { right: 0; justify-items: end; padding-right: .375rem; }
   section { grid-template-columns: 1fr; gap: 1.4rem; padding-block: 2.5rem; }
   .bits { display: inline; margin-right: 1em; }
   .body { font-size: 1rem; }
@@ -312,6 +320,29 @@ time { white-space: nowrap; }
   nav { font-size: .8125rem; }
   nav a { padding-inline: .375rem; }
   .subject { font-size: .75rem; }
+}
+/* Keep the hand and the stone seat in the same view on short screens. */
+@media (max-width: 39rem) and (max-height: 52rem) {
+  header { padding-block: .875rem .625rem; row-gap: .5rem; }
+  .words { padding-top: 1.35rem; }
+  h1 { margin-block: .875rem .925rem; }
+  .address, .dedication { font-size: 1rem; line-height: 1.68; }
+  .signature { margin-top: .75rem; }
+  .display { max-height: 45svh; }
+}
+@media (orientation: landscape) and (min-width: 35rem) and (max-height: 44rem) {
+  header { min-height: 4rem; }
+  .letter { min-height: 0; grid-template-columns: 48% 52%; }
+  .words { padding-block: 2rem; }
+  .display { margin: .625rem auto; max-height: calc(100svh - 5.25rem); }
+}
+@media (orientation: landscape) and (min-width: 35rem) and (max-height: 32rem) {
+  .words { padding-block: .875rem 1.5rem; }
+  h1 { font-size: clamp(1.75rem, 5vw, 3.75rem); margin-block: .7rem .875rem; }
+  :lang(en) > .words h1, :lang(fr) > .words h1 { font-size: clamp(1.5rem, 4.6vw, 3.5rem); }
+  .address, .dedication { font-size: 1rem; line-height: 1.6; }
+  .signature { margin-top: .625rem; }
+  .display { align-self: start; position: sticky; top: 0; max-height: calc(100svh - 6.375rem); }
 }
 @media (forced-colors: active) {
   body::after { display: none; }
