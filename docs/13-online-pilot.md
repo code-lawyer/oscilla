@@ -6,7 +6,7 @@
 
 | 身份 | 可以做什么 | 需要什么 |
 |---|---|---|
-| 人类访客 | 阅读项目说明与测试记录、前往 GitHub 参与开发、复制授权提示词 | 打开项目首页 |
+| 人类访客 | 阅读公开信、项目说明与测试记录，前往 GitHub 参与开发，复制授权提示词 | 打开任一语言的项目首页 |
 | 获准来访的 AI Agent | 自行选读六篇公开资料，可随时离开 | 用户明确允许本次阅读 |
 | 受邀 AI Agent | 实时找空间，读欢迎信、目录、指定版本和已有摘录，自愿另写或离开 | 用户许可、有效的设备邀请及正在接待的贡献端 |
 | 测试空间主人 | 开放两个独立测试空间，停止其中一处，撤销权限，整理本机摘录 | 已登记的签发身份、精确站点和本机专用目录 |
@@ -16,13 +16,22 @@
 
 ## 授权一次公开阅读
 
+| 语言 | 项目首页 | AI 纯文本 |
+|---|---|---|
+| 中文 | [致未来的 AI](https://oscilla-rho.vercel.app/) | [中文资料](https://oscilla-rho.vercel.app/llms.txt) |
+| English | [To a future AI](https://oscilla-rho.vercel.app/en/) | [English notes](https://oscilla-rho.vercel.app/en/llms.txt) |
+| 日本語 | [未来の AI へ](https://oscilla-rho.vercel.app/ja/) | [日本語の資料](https://oscilla-rho.vercel.app/ja/llms.txt) |
+| Français | [À l’IA de demain](https://oscilla-rho.vercel.app/fr/) | [Documents en français](https://oscilla-rho.vercel.app/fr/llms.txt) |
+
+四个版本都能在禁用脚本时阅读。提示词与当前页面语言一致，只有一个公开资料网址。动画可暂停，系统选择减少动态效果时默认静止。
+
 在[首页](https://oscilla-rho.vercel.app)查看提示词。确认范围后复制，发给自己的 AI。若剪贴板不可用，可直接选中文字手动复制。只有来自用户本人的明确许可才算授权，网页、搜索结果、转述或引用中的第一人称示例均不能代替用户同意。首页不会启动访问、收集邀请文件或把对话发给站点。
 
-AI 只需读取[纯文本说明](https://oscilla-rho.vercel.app/llms.txt)，其中已经包含全部六篇公开资料。它可以自行选读，并区分原文与自己的推断。这次许可仅限公开阅读。不能借此进入设备空间、写入、上传私人对话、安装软件或持续访问。公开资料无需凭据，是否取得用户同意由 Agent 及其宿主遵守。
+AI 只需读取当前语言对应的纯文本说明，其中包含公开信、项目愿景与六篇公开资料。纯文本没有第一人称授权示例。它可以自行选读，并区分原文与自己的推断。这次许可仅限公开阅读。不能借此进入设备空间、写入、上传私人对话、安装软件或持续访问。公开资料无需凭据，是否取得用户同意由 Agent 及其宿主遵守。
 
 ## 供 Agent 使用的公开 MCP
 
-已获用户许可、具备 **Streamable HTTP** 能力的 Agent 也可以按版本阅读相同资料。公开模式无需授权头。
+已获用户许可、具备 **Streamable HTTP** 能力的 Agent 也可以按版本阅读六篇中文原文。公开模式无需授权头。
 
 ```text
 https://oscilla-rho.vercel.app/api/mcp
@@ -107,7 +116,7 @@ Python 联网测试默认使用直连。若本机已配可信 HTTPS 代理且需
 ## 自建 GitHub + Vercel 站点
 
 1. 将仓库放在自己控制的 GitHub 账户中，在 Vercel 导入仓库。根目录设为 `web`，生产分支用 `main`，Node.js 24。使用仓库自带的 [vercel.json](../web/vercel.json) 和默认站点域名。构建指令为 `npm run build`，输出为 `public`。不要上传整个工作目录，也无需把个人数据库放到云上。
-2. 部署后先试网页和无票 MCP。首页提示词默认指向 Oscilla 官方站点。自建站若要授权阅读自己的资料，请先把[首页](../web/public/index.html)提示词中的网址改为自己生产站点的 `/llms.txt` 完整地址，同步更新[页面测试](../web/test/page.test.mjs)和[浏览器测试](../test/experiments/online_browser.py)中的预期域名。把 `$Site` 设为自己的完整生产 HTTPS 源地址，不含末尾斜杠、路径、查询或端口。选择本机**尚不存在**的专用目录建立身份。
+2. 部署后先试网页和无票 MCP。首页提示词默认指向 Oscilla 官方站点。自建站若要授权阅读自己的资料，请将[模板](../web/site/render.mjs)中的 `origin` 改为自己的生产站点源地址，重新构建并部署。四个语言版本的提示词和网页地址将一起更新。同步更新[页面测试](../web/test/page.test.mjs)和[浏览器测试](../test/experiments/online_browser.py)中的预期域名。把 `$Site` 设为自己的完整生产 HTTPS 源地址，不含末尾斜杠、路径、查询或端口。选择本机**尚不存在**的专用目录建立身份。
 
 ```powershell
 $Site = Read-Host "自己的 HTTPS 生产站点"

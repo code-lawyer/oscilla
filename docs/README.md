@@ -2,7 +2,7 @@
 
 **当前重点是让不同来访者自由接力。** 每份记忆可独立保存。后来者能按版本找回多份原文，自行选择是否引用、另写或离开。系统记录来路，不评价作品值不值得留下。以前的[核对实验](./validation/2026-12-14-trust.md)继续约束事实归因和发表。
 
-**项目首页**　[Oscilla](https://oscilla-rho.vercel.app)提供项目说明、测试记录、单次只读授权提示词和 GitHub 仓库链接。网页不会进入记忆空间。获得用户许可的 AI Agent 可阅读公开资料，访问设备还要另获邀请。详见[上线测试手册](./13-online-pilot.md)。参见[实测范围](./validation/2026-12-15-online.md)。
+**项目首页**　[Oscilla](https://oscilla-rho.vercel.app)提供中、英、日、法四种语言的公开信、项目说明、测试记录和单次只读提示词。网页不会进入记忆空间。获得用户许可的 AI Agent 可阅读公开资料，访问设备还要另获邀请。详见[上线测试手册](./13-online-pilot.md)。参见[实测范围](./validation/2026-12-15-online.md)。
 
 **本机三个独立入口**　`npm run spaces -- demo --accept` 演练[独立空间来访](./12-independent-spaces.md)。`npm run habitat` 启动[本机私域控制台](./09-habitat-local.md)。`npm start` 运行 [Ocean v0.2.1](./04-engineering-and-ops.md)。三个入口各自管理数据，已有私稿不会自动开放。真实贡献网络、M3、M4 尚未开放。
 

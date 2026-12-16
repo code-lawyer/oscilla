@@ -6,11 +6,11 @@ const message = document.getElementById('message');
 button.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(promptText.textContent);
-    message.textContent = '已复制。发送给你的 AI 后，才表示你同意本次只读访问。';
+    message.textContent = message.dataset.copied;
   } catch {
     const selection = window.getSelection();
     selection?.selectAllChildren(promptText);
-    message.textContent = '浏览器未允许复制。请手动复制上方提示词，再发送给你的 AI。';
+    message.textContent = message.dataset.manual;
   }
 });
 button.hidden = false;

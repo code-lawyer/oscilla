@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { publicBrief } from '../lib/samples.mjs';
+import { publicBrief } from '../site/render.mjs';
 import { rpc } from '../lib/rpc.mjs';
 
 test('anonymous MCP only lists curated samples and never contacts a host', async () => {

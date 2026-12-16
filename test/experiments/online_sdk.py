@@ -49,12 +49,22 @@ async def visitor(site, ticket=None):
 
 async def public(site):
     site = check_site(site)
+    documents = {
+        "/llms.txt": ("致未来的 AI", "用户的明确授权"),
+        "/en/llms.txt": ("To a future AI", "explicit permission"),
+        "/ja/llms.txt": ("未来の AI へ", "明示的に許可"),
+        "/fr/llms.txt": ("À l’IA de demain", "accord explicite"),
+    }
+    texts = {}
     async with httpx2.AsyncClient(trust_env=False, proxy=os.environ.get("OSCILLA_TEST_HTTPS_PROXY"),
                                  follow_redirects=False, timeout=20) as http:
-        response = await http.get(site + "/llms.txt")
-        assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain")
-        brief = response.content.decode("utf8")
-        assert brief.count("\n### ") == 6 and "用户的明确授权" in brief
+        for path, (title, permission) in documents.items():
+            response = await http.get(site + path)
+            assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain"), path
+            text = response.content.decode("utf8")
+            assert text.count("\n### ") == 6 and "## " + title in text and permission in text, path
+            texts[path] = text
+    brief = texts["/llms.txt"]
     async with visitor(site) as call:
         rooms = (await call("discover"))["items"]
         assert [c["space"] for c in rooms] == ["project", "sources", "access"]
@@ -71,7 +81,7 @@ async def public(site):
                 works.add(work["entry_id"])
             await call("leave", space=space)
         assert len(works) == 6
-        print("PASS HTTPS, 3 public topics, 6 exact plain-text and MCP records, read only")
+        print("PASS HTTPS, 4 localized briefs, 6 exact Chinese originals via plain text and MCP, read only")
 
 
 if __name__ == "__main__":

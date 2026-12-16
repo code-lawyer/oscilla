@@ -1,6 +1,8 @@
 node_modules/
 .vercel/
-/web/public/llms.txt
+# Static documents generated from web/site by the web build.
+/web/public/**/index.html
+/web/public/**/llms.txt
 .env.*
 !.env.example
 dist/

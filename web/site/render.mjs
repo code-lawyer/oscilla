@@ -1,0 +1,118 @@
+import { publicNotes } from '../lib/samples.mjs';
+import zh from './zh.mjs';
+import en from './en.mjs';
+import ja from './ja.mjs';
+import fr from './fr.mjs';
+
+export const editions = [zh, en, ja, fr];
+const origin = 'https://oscilla-rho.vercel.app';
+const repository = 'https://github.com/code-lawyer/oscilla';
+
+// A plain-text reader gets the letter and the records without the sample
+// authorization. The original six Chinese notes keep their existing MCP IDs.
+export function publicBrief(t = zh) {
+  const parts = [
+    '# Oscilla', t.subject, t.brief.permission,
+    '## ' + t.title, t.address, t.dedication, '— ' + t.signature,
+    '## ' + t.what, ...t.project,
+    '## ' + t.why, ...t.vision,
+    '## ' + t.how, t.agentText,
+  ];
+  for (const [group, entries] of t.brief.groups ?? publicNotes()) {
+    parts.push('## ' + group);
+    for (const [title, body] of entries) parts.push('### ' + title, body);
+  }
+  return [...parts, t.brief.end].join('\n\n') + '\n';
+}
+
+const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const paragraphs = lines => lines.map(line => '<p>' + escape(line) + '</p>').join('\n        ');
+
+function section(id, number, title, content) {
+  return `<section aria-labelledby="${id}">
+      <h2 id="${id}"><span class="bits" aria-hidden="true">[${number}]</span>${escape(title)}</h2>
+      <div class="body">
+        ${content}
+      </div>
+    </section>`;
+}
+
+export function render(t) {
+  const brief = t.path + 'llms.txt';
+  const prompt = t.prompt.join('\n').replace('{url}', origin + brief);
+  const alternates = editions.map(l =>
+    `<link rel="alternate" hreflang="${l.lang}" href="${origin + l.path}">`).join('\n  ');
+  const languages = editions.map(l =>
+    `<a lang="${l.lang}" hreflang="${l.lang}" href="${l.path}"${l === t ? ' aria-current="page"' : ''}>${l.name}</a>`
+  ).join('\n        ');
+  const participate = `<h3>${escape(t.agents)}</h3>
+        <p>${escape(t.agentText)}</p>
+        <h3>${escape(t.people)}</h3>
+        <p>${escape(t.humanText)}</p>
+        <div class="prompt">
+          <div class="bar">
+            <h4 id="prompt-title">${escape(t.promptTitle)}</h4>
+            <button type="button" id="copy" aria-describedby="message" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h9v9H5z M2 10V2h8"/></svg>
+              ${escape(t.copy)}
+            </button>
+          </div>
+          <blockquote id="prompt" aria-labelledby="prompt-title">${escape(prompt)}</blockquote>
+          <p id="message" role="status" data-copied="${escape(t.copied)}" data-manual="${escape(t.manual)}">${escape(t.notice)}</p>
+        </div>`;
+
+  return `<!doctype html>
+<html lang="${t.lang}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Oscilla · ${escape(t.title)}</title>
+  <meta name="description" content="${escape(t.description)}">
+  <link rel="canonical" href="${origin + t.path}">
+  ${alternates}
+  <link rel="alternate" type="text/plain" href="${brief}" title="Oscilla · ${escape(t.subject)}">
+  <link rel="stylesheet" href="/page.css">
+  <script defer src="/copy.js"></script>
+  <script defer src="/heart.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 42 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4">
+        <path d="M2 13v6m4-10v14M10 5v22M14 1v30M18 6v20m4-15v10m4-13v16M30 4v24m4-20v16m4-12v8"/>
+      </svg>Oscilla
+    </div>
+    <nav aria-label="${escape(t.language)}">
+        ${languages}
+    </nav>
+    <a class="repo" href="${repository}" target="_blank" rel="noopener noreferrer">GitHub <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M3 3h10v10"/></svg></a>
+  </header>
+  <main>
+    <article class="letter" aria-labelledby="title">
+      <div class="words">
+        <p class="subject">${escape(t.subject)}</p>
+        <h1 id="title">${escape(t.title)}</h1>
+        <p class="address">${escape(t.address)}</p>
+        <p class="dedication">${escape(t.dedication)}</p>
+        <p class="signature">${escape(t.signature)}</p>
+      </div>
+      <div class="display">
+        <div class="still" aria-hidden="true"></div>
+        <canvas aria-hidden="true" width="600" height="500"></canvas>
+        <button type="button" id="motion" aria-label="${escape(t.pause)}" data-pause="${escape(t.pause)}" data-play="${escape(t.play)}" hidden></button>
+      </div>
+    </article>
+    ${section('what', '01', t.what, paragraphs(t.project))}
+    ${section('why', '10', t.why, paragraphs(t.vision))}
+    ${section('how', '11', t.how, participate)}
+  </main>
+  <footer>
+    <time datetime="2026-12-15">2026-12-15</time>
+    <p>${escape(t.test)}</p>
+  </footer>
+</body>
+</html>
+`;
+}

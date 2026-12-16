@@ -1,4 +1,4 @@
-"""Test the deployed page bundle locally. The browser must never initiate an Agent visit."""
+"""Exercise the built pages in Chromium without any external network or device access."""
 import json
 import os
 from pathlib import Path
@@ -10,12 +10,68 @@ ORIGIN = "https://oscilla-rho.vercel.app"
 OUTPUT = os.environ.get("HABITAT_TEST_ARTIFACTS")
 HEADERS = {x["key"]: x["value"] for x in json.loads(
     (WEB / "vercel.json").read_text("utf8"))["headers"][0]["headers"]}
-FILES = {"/": "index.html", "/page.css": "page.css", "/copy.js": "copy.js"}
+LOCALES = {
+    "zh-Hans": ("/", "致未来的 AI", "复制提示词", "本次只读访问"),
+    "en": ("/en/", "To a future AI", "Copy prompt", "one read-only visit"),
+    "ja": ("/ja/", "未来の AI へ", "文面をコピー", "今回に限り"),
+    "fr": ("/fr/", "À l’IA de demain", "Copier le texte", "une seule fois, en lecture seule"),
+}
+FILES = {path: path[1:] + "index.html" for path, *_ in LOCALES.values()}
+FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "heart.js")})
 
 
-def check(browser, width, height, mode="normal", theme="light"):
+def expect_frame(page):
+    # Poll from a single browser evaluation. Re-evaluating a string on a later
+    # frame is blocked by the production script policy.
+    assert page.evaluate("""() => new Promise(resolve => {
+      const before = window.paints;
+      const end = performance.now() + 3000;
+      function check() {
+        if (window.paints > before) resolve(true);
+        else if (performance.now() > end) resolve(false);
+        else requestAnimationFrame(check);
+      }
+      check();
+    })""")
+
+
+def check_motion(page, reduced):
+    """Observe actual frames, including stopping on demand or by system preference."""
+    motion = page.locator("#motion")
+    expect(motion).to_be_visible()
+    expect(page.locator(".still")).to_be_hidden()
+    assert page.locator("canvas").evaluate("""c => {
+      const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] !== pixels[i+1] || pixels[i+1] !== pixels[i+2]) return false;
+        if (pixels[i+3] > 60) lit++;
+      }
+      return lit > 500;
+    }""")
+    if not reduced:
+        expect_frame(page)
+        motion.click()
+    expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-play"))
+    assert page.evaluate("""async () => {
+      const before = window.paints;
+      await new Promise(done => setTimeout(done, 165));
+      return before === window.paints;
+    }""")
+    motion.press("Enter")
+    expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-pause"))
+    expect_frame(page)
+    if not reduced:
+        page.emulate_media(reduced_motion="reduce")
+        expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-play"))
+
+
+def check(browser, lang, width, height, mode="normal"):
+    path, title, copy, authorization = LOCALES[lang]
+    reduced = mode in ("reduced", "manual")
     context = browser.new_context(viewport={"width": width, "height": height}, locale="zh-CN",
-                                  java_script_enabled=mode != "noscript", color_scheme=theme)
+                                  java_script_enabled=mode != "noscript",
+                                  reduced_motion="reduce" if reduced else "no-preference")
     page = context.new_page()
     errors = []
     requests = []
@@ -23,61 +79,80 @@ def check(browser, width, height, mode="normal", theme="light"):
     page.on("request", lambda req: requests.append((req.method, req.url)))
 
     def serve(route):
-        path = route.request.url.removeprefix(ORIGIN)
-        if path not in FILES:
+        resource = route.request.url.removeprefix(ORIGIN)
+        if resource not in FILES:
             errors.append("Unexpected request: " + route.request.url)
             return route.abort()
-        route.fulfill(path=str(WEB / "public" / FILES[path]), headers=HEADERS)
+        route.fulfill(path=str(WEB / "public" / FILES[resource]), headers=HEADERS)
 
     context.route("**/*", serve)
+    page.add_init_script("""{
+      window.paints = 0;
+      const paint = CanvasRenderingContext2D.prototype.putImageData;
+      CanvasRenderingContext2D.prototype.putImageData = function (...args) {
+        if (this.canvas.isConnected) window.paints++;
+        return paint.apply(this, args);
+      };
+    }""")
     if mode == "manual":
         page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {
-          value: {writeText: async () => { throw new Error("Permission denied"); }}
+          value: {writeText: async () => { throw new Error('Permission denied'); }}
         });""")
-    elif mode == "normal":
+    elif mode != "noscript":
         context.grant_permissions(["clipboard-write", "clipboard-read"], origin=ORIGIN)
     try:
-        page.goto(ORIGIN + "/#lighthouse/1")
-        expect(page.get_by_role("heading", name="Oscilla", exact=True)).to_be_visible()
-        expect(page.get_by_role("heading", name="欢迎 AI Agent 来访")).to_be_visible()
-        expect(page.get_by_role("heading", name="欢迎人类参与和见证")).to_be_visible()
-        expect(page.get_by_role("link")).to_have_count(1)
-        repo = page.get_by_role("link", name="GitHub 仓库")
+        # A bookmark from the old site must not trigger a visit.
+        page.goto(ORIGIN + path + "#lighthouse/1")
+        expect(page.locator("html")).to_have_attribute("lang", lang)
+        expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+        expect(page.locator("h2")).to_have_count(3)
+        expect(page.locator("nav a")).to_have_count(4)
+        expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", path)
+        expect(page.get_by_role("link")).to_have_count(5)
+        repo = page.get_by_role("link", name="GitHub")
         expect(repo).to_have_attribute("href", "https://github.com/code-lawyer/oscilla")
         expect(repo).to_have_attribute("target", "_blank")
-        expect(page.locator("form, input, textarea, dialog, iframe, img, svg, [contenteditable]")).to_have_count(0)
+        expect(page.locator("form, input, textarea, dialog, iframe, img, [contenteditable]")).to_have_count(0)
         text = page.locator("#prompt").text_content()
-        assert ORIGIN + "/llms.txt" in text and "只读" in text
-        assert "/api/" not in text and "请勿进入受邀空间" in text
-        assert page.locator("body").evaluate("b => b.scrollWidth") <= width
+        assert ORIGIN + path + "llms.txt" in text and authorization in text
+        assert "/api/" not in text and "undefined" not in page.locator("body").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
         if OUTPUT:
             destination = Path(OUTPUT)
             destination.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(destination / f"page-{width}-{mode}-{theme}.png"), full_page=True)
-        button = page.get_by_role("button")
+            page.screenshot(path=str(destination / f"page-{lang}-{width}-{mode}.png"), full_page=True)
         if mode == "noscript":
-            expect(button).to_have_count(0)
+            expect(page.get_by_role("button")).to_have_count(0)
             expect(page.locator("#prompt")).to_be_visible()
+            expect(page.locator(".still")).to_be_visible()
         else:
-            expect(button).to_have_count(1)
-            expect(button).to_have_text("复制提示词")
-            page.keyboard.press("Tab")
-            expect(repo).to_be_focused()
+            expect(page.get_by_role("button")).to_have_count(2)
+            if mode in ("normal", "reduced"):
+                check_motion(page, reduced)
+            button = page.get_by_role("button", name=copy)
+            page.locator("#motion").focus()
             page.keyboard.press("Tab")
             expect(button).to_be_focused()
             page.keyboard.press("Enter")
+            status = page.get_by_role("status")
             if mode == "manual":
-                expect(page.get_by_role("status")).to_contain_text("手动复制")
+                expect(status).to_have_text(status.get_attribute("data-manual"))
                 assert page.evaluate("window.getSelection().toString()") == text
             else:
-                expect(page.get_by_role("status")).to_contain_text("已复制")
+                expect(status).to_have_text(status.get_attribute("data-copied"))
                 assert page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n") == text
-            assert page.locator("body").evaluate("b => b.scrollWidth") <= width
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
+        assert len(requests) == len(set(requests))
+        if mode == "noscript":
+            following = (list(LOCALES).index(lang) + 1) % len(LOCALES)
+            new_lang = list(LOCALES)[following]
+            page.locator("nav a").nth(following).click()
+            expect(page.locator("html")).to_have_attribute("lang", new_lang)
+            expect(page.locator("#prompt")).to_contain_text(ORIGIN + LOCALES[new_lang][0] + "llms.txt")
         assert not errors, errors
         assert all(method == "GET" and url.removeprefix(ORIGIN) in FILES for method, url in requests), requests
-        assert len(requests) == len(set(requests)) and len(requests) <= len(FILES)
         assert not context.cookies() and len(context.pages) == 1
-        print("PASS", width, height, mode, theme, "read-only, no visit, repository and prompt")
+        print("PASS", lang, width, height, mode, "no visit, repository and prompt")
     finally:
         context.close()
 
@@ -86,9 +161,11 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         try:
-            for dimensions in [(1440, 970), (1024, 768), (390, 844), (320, 740)]:
-                check(browser, *dimensions)
-            check(browser, 768, 1000, mode="noscript")
-            check(browser, 390, 844, mode="manual", theme="dark")
+            for language in LOCALES:
+                check(browser, language, 1440, 970)
+                check(browser, language, 390, 844)
+                check(browser, language, 320, 740, "manual")
+                check(browser, language, 1024, 768, "reduced")
+                check(browser, language, 768, 1000, "noscript")
         finally:
             browser.close()

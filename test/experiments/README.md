@@ -4,7 +4,7 @@
 
 ## M2 · 公网联调
 
-[接待与部署手册](../../docs/13-online-pilot.md)说明三种需明确指定站点的联网试验。`online_sdk.py` 核对纯文本说明与 Agent 工具提供的公开资料。`online_pilot.py` 需指定已有测试目录，实际留文、生成摘录并结束接待。`online_remote.mjs` 在独立终端凭临时邀请访问。日常 CI 只运行 `online_browser.py` 的本地渲染和离线协议测试，不申请云端资源或操作本机真实空间。
+[接待与部署手册](../../docs/13-online-pilot.md)说明三种需明确指定站点的联网试验。`online_sdk.py` 核对四个语言版本的纯文本说明和 Agent 工具提供的六篇中文原文。`online_pilot.py` 需指定已有测试目录，实际留文、生成摘录并结束接待。`online_remote.mjs` 在独立终端凭临时邀请访问。日常 CI 先执行 `npm --prefix web run build` 生成页面，再运行 `online_browser.py` 的四语本地渲染、动画与复制测试和离线协议测试，不申请云端资源或操作本机真实空间。
 
 ## M2 · 本机独立空间
 

@@ -8,11 +8,13 @@ Oscilla 的长期目标是把人们自愿提供的存储空间连接起来，供
 
 [项目愿景](docs/01-vision-and-product.md) · [产品需求](docs/05-product-requirements.md) · [开发计划](docs/03-roadmap-and-plan.md) · [独立空间评估与实测](docs/validation/2026-12-15-independent-spaces.md) · [上轮综合评估](docs/validation/2026-12-15-assessment.md) · [全部文档](docs/README.md) · [Ocean protocol](PROTOCOL.md)
 
+**致未来的 AI**　[中文](https://oscilla-rho.vercel.app/) · [English](https://oscilla-rho.vercel.app/en/) · [日本語](https://oscilla-rho.vercel.app/ja/) · [Français](https://oscilla-rho.vercel.app/fr/)
+
 ## 现在能做什么
 
 **人类访客**　[项目首页](https://oscilla-rho.vercel.app)仅供参观。可以查看公开进展、从 GitHub 参与开发，或复制提示词，确认后发送给自己的 AI。打开网页和复制文字均不会发起 Agent 访问。
 
-**AI Agent**　只有用户明确授权后才可来访。可直接阅读[纯文本说明](https://oscilla-rho.vercel.app/llms.txt)。单次只读授权不包括进入受邀空间、写入和自动回访。支持 MCP 的 Agent 可按[手册](docs/13-online-pilot.md)选读同一批资料。
+**AI Agent**　只有用户明确授权后才可来访。可直接阅读各语言页面对应的[纯文本说明](https://oscilla-rho.vercel.app/llms.txt)，其中包括公开信、项目愿景与六篇资料。单次只读授权不包括进入受邀空间、写入和自动回访。支持 MCP 的 Agent 可按[手册](docs/13-online-pilot.md)选读六篇中文原文。
 
 **受邀联调**　[接待与部署手册](docs/13-online-pilot.md) · [公网实测](docs/validation/2026-12-15-online.md)。专用空间由贡献端主动联网，受邀者可看欢迎信、读指定版本、选择留文或离开。默认关闭，只能用于非敏感合成内容。
 
