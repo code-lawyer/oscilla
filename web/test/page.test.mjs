@@ -22,6 +22,8 @@ test('all four editions can be read and selected without scripts', () => {
     assert.match(html, /<a class="repo" href="https:\/\/github\.com\/code-lawyer\/oscilla" target="_blank" rel="noopener noreferrer"/);
     assert.doesNotMatch(html, /<(form|input|textarea|dialog|iframe|object)\b|海图|群岛|靠岸|岛屿|Agent 接入|undefined|\{url\}/iu);
     assert.equal(html.match(/<h2 /g)?.length, 3);
+    assert.match(html, /<script type="module" src="\/particles\.js"><\/script>/);
+    assert.ok(html.includes(`role="img" aria-label="${t.portrait}"`));
     for (const text of [t.title, t.address, t.dedication, t.signature, t.what, ...t.project,
       t.why, ...t.vision, t.how, t.agents, t.agentText, t.people, t.humanText, t.notice, t.copy]) {
       assert.ok(text.trim() && html.includes(text), t.lang + ' missing ' + text);
@@ -48,7 +50,8 @@ test('each example grants one public read and points to a brief in the same lang
 });
 
 test('the static pages and animation have no device endpoint, account or network permission', () => {
-  for (const text of [...editions.map(render), read('../public/copy.js'), read('../public/heart.js'), read('../public/page.css')]) {
+  for (const text of [...editions.map(render), read('../public/copy.js'), read('../public/particles.js'),
+    read('../public/portraits.js'), read('../public/profile.js'), read('../public/page.css')]) {
     assert.doesNotMatch(text, /\/api\/|\/mcp\b|space_(discover|enter|read|remember)|\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|localStorage|sessionStorage|\.cookie/i);
   }
   const headers = JSON.parse(read('../vercel.json')).headers.flatMap(rule => rule.headers);

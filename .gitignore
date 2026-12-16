@@ -3,6 +3,7 @@ node_modules/
 # Static documents generated from web/site by the web build.
 /web/public/**/index.html
 /web/public/**/llms.txt
+/web/public/portrait.png
 .env.*
 !.env.example
 dist/

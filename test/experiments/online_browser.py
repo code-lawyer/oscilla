@@ -17,7 +17,7 @@ LOCALES = {
     "fr": ("/fr/", "À l’IA de demain", "Copier le texte", "une seule fois, en lecture seule"),
 }
 FILES = {path: path[1:] + "index.html" for path, *_ in LOCALES.values()}
-FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "heart.js")})
+FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "particles.js", "portraits.js", "profile.js", "portrait.png")})
 
 
 def expect_frame(page):
@@ -125,6 +125,8 @@ def check(browser, lang, width, height, mode="normal"):
             expect(page.get_by_role("button")).to_have_count(0)
             expect(page.locator("#prompt")).to_be_visible()
             expect(page.locator(".still")).to_be_visible()
+            assert ("GET", ORIGIN + "/portrait.png") in requests
+            assert ("GET", ORIGIN + "/particles.js") not in requests
         else:
             expect(page.get_by_role("button")).to_have_count(2)
             if mode in ("normal", "reduced"):

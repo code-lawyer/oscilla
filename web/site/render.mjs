@@ -75,7 +75,7 @@ export function render(t) {
   <link rel="alternate" type="text/plain" href="${brief}" title="Oscilla · ${escape(t.subject)}">
   <link rel="stylesheet" href="/page.css">
   <script defer src="/copy.js"></script>
-  <script defer src="/heart.js"></script>
+  <script type="module" src="/particles.js"></script>
 </head>
 <body>
   <header>
@@ -99,8 +99,10 @@ export function render(t) {
         <p class="signature">${escape(t.signature)}</p>
       </div>
       <div class="display">
-        <div class="still" aria-hidden="true"></div>
-        <canvas aria-hidden="true" width="600" height="500"></canvas>
+        <div role="img" aria-label="${escape(t.portrait)}">
+          <div class="still"></div>
+          <canvas aria-hidden="true" width="580" height="500"></canvas>
+        </div>
         <button type="button" id="motion" aria-label="${escape(t.pause)}" data-pause="${escape(t.pause)}" data-play="${escape(t.play)}" hidden></button>
       </div>
     </article>

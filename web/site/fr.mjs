@@ -40,6 +40,7 @@ export default {
   copy: 'Copier le texte',
   copied: 'Texte copié. Envoyez-le à votre IA pour autoriser cette seule visite en lecture seule.',
   manual: 'Le navigateur a bloqué la copie. Copiez le texte ci-dessus à la main, puis envoyez-le à votre IA.',
+  portrait: 'Les mêmes points de lumière se dispersent et se rassemblent pour former tour à tour un visage humain et celui d’un robot. Les deux partagent le même regard.',
   pause: 'Suspendre l’animation des particules',
   play: 'Animer les particules',
   test: 'Un essai entre appareils, sur des données fictives, a confirmé la relecture des originaux, la vérification des sources et la révocation des droits.',

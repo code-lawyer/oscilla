@@ -40,6 +40,7 @@ export default {
   copy: 'Copy prompt',
   copied: 'Copied. Send the prompt to your AI to authorize this one read-only visit.',
   manual: 'Clipboard access was denied. Copy the text above manually, then send it to your AI.',
+  portrait: 'The same points of light scatter and gather into a human face and a robot face. Both share the same gaze.',
   pause: 'Pause particle animation',
   play: 'Play particle animation',
   test: 'The cross-device test verified retrieval of originals, source checks and revocation using synthetic records.',
