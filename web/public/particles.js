@@ -296,6 +296,10 @@ function mount(canvas, ctx) {
       buf = image.data;
     density.fill(0);
     const count = floor(min(beads.length, max(17500, W * 27)));
+    // Thin each layer in place when the viewport is slow. Preserve its relative
+    // brightness and keep the remaining grains on their original trajectories.
+    const fraction = [1, 0.79, 0.58, 0.42][quality];
+    const exposure = (1.3 + 0.38 * K) * min(1.16, W / 760 + 0.35) * min(2.12, K ** 1.25) / fraction ** 0.72;
     const n = 360;
     const left = prose.left * K,
       right = prose.right * K,
@@ -304,12 +308,12 @@ function mount(canvas, ctx) {
     for (let j = 0; j < 3; j++) {
       const gain = j === 2 ? 0.16 + 0.06 * (1 - opacity) : opacity * (j === 0 ? 1 : 0.54);
       if (gain < 0.005) continue;
-      const [first, end] = layerRange(count, j);
+      const [first, limit] = layerRange(count, j);
+      const end = first + floor((limit - first) * fraction);
       const table = new Float32Array((n + 2) * 5);
       for (let i = 0; i < n + 2; i++) {
         const u = i / n,
-          k = i * 5,
-          x = u * W;
+          k = i * 5;
         const theta = 6.15 * u + t * (j === 1 ? -0.138 : 0.172) + j * 2.62 + mx * 0.21;
         table[k] = (pathY(u, t, j) + my * S * 0.033 * sin(3 * u)) * K;
         table[k + 1] = S * K * (0.153 + 0.043 * sin(11 * u + 0.21 * t + j * 3)) * (j === 2 ? 0.85 : 1);
@@ -349,8 +353,7 @@ function mount(canvas, ctx) {
           table[k + 4] *
           (0.73 + 0.27 * sin(t * (0.65 + d) + p)) *
           (0.8 + 0.2 * cos(phase + v * 2));
-        const val =
-          (0.138 + 1.42 * b) * strength * (1.3 + 0.38 * K) * min(1.16, W / 760 + 0.35) * min(2.12, K ** 1.25);
+        const val = (0.138 + 1.42 * b) * strength * exposure;
         const idx = floor(yy) * w + floor(xx),
           fx = xx - floor(xx),
           fy = yy - floor(yy);
@@ -406,6 +409,15 @@ function mount(canvas, ctx) {
     }
     g.restore();
   }
+  // Both optical transforms sample a small area around the prism. Limit the source
+  // rectangle before rotating it so each facet needn't composite the entire sky.
+  function sampleGlass() {
+    const left = max(0, X - 2 * R), top = max(0, Y - 2 * R);
+    const width = min(W, X + 2 * R) - left, height = min(H, Y + 2 * R) - top;
+    const sx = sky.width / W, sy = sky.height / H;
+    ctx.drawImage(sky, left * sx, top * sy, width * sx, height * sy, left, top, width, height);
+  }
+
   function crystal(t, pulse, echo, mx, my) {
     const pts = project(t, mx, my, X, Y, R),
       C = ctx;
@@ -461,7 +473,7 @@ function mount(canvas, ctx) {
       C.transform(scale + x * x * 0.19, x * y * 0.23, x * y * 0.21, scale + y * y * 0.21, 0, 0);
       C.translate(-X, -Y);
       C.globalAlpha = opacity;
-      C.drawImage(sky, 0, 0, W, H);
+      sampleGlass();
       C.restore();
       C.globalAlpha = opacity;
       C.fillStyle = 'rgba(0,0,0,' + (0.28 + 0.26 * (1 - z)) + ')';
@@ -474,7 +486,7 @@ function mount(canvas, ctx) {
       C.translate(-X + x * R * 0.65, -Y + y * R * 0.61);
       C.globalCompositeOperation = 'screen';
       C.globalAlpha = opacity * (0.12 + 0.36 * fres);
-      C.drawImage(sky, 0, 0, W, H);
+      sampleGlass();
       C.restore();
       const lift = clamp(0.48 - 0.31 * x - 0.4 * y + 0.1 * z);
       const spec = gain * (0.034 + 0.13 * lift ** 3 + 0.31 * fres + 0.27 * glint);
@@ -621,10 +633,26 @@ function mount(canvas, ctx) {
     my = 0;
   const reduce = matchMedia('(prefers-reduced-motion:reduce)');
   let running = !reduce.matches;
+  // Keep the original resolution on fast displays. Only step down after a
+  // sustained series of late hero frames, ignoring scroll, pause and resize.
+  const budgets = [1680000, 1080000, 720000, 500000];
+  let quality = 0, samples = 0, late = 0;
+  function trackCadence(dt) {
+    if (quality === budgets.length - 1 || opacity < 0.8 || dt <= 0) return;
+    if (dt > 46) late++;
+    if (++samples < 24) return;
+    if (late >= 10) {
+      quality++;
+      layoutDirty = true;
+    }
+    samples = late = 0;
+  }
+
   function measure() {
+    if (W !== canvas.clientWidth || H !== canvas.clientHeight) quality = samples = late = 0;
     W = max(1, canvas.clientWidth);
     H = max(1, canvas.clientHeight);
-    K = min(devicePixelRatio || 1, 2, sqrt(1680000 / (W * H)));
+    K = min(devicePixelRatio || 1, 2, sqrt(budgets[quality] / (W * H)));
     const w = Math.round(W * K),
       h = Math.round(H * K);
     if (!image || sky.width !== w || sky.height !== h) {
@@ -660,6 +688,7 @@ function mount(canvas, ctx) {
     if (document.hidden) return;
     const dt = now - prev;
     if (layoutDirty || dt >= (opacity < 0.01 ? 65 : 32) || !running) {
+      if (running && !layoutDirty) trackCadence(dt);
       if (layoutDirty) measure();
       if (running) {
         elapsed += min(0.083, max(0, dt / 1000));
