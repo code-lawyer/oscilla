@@ -11,8 +11,8 @@ OUTPUT = os.environ.get("HABITAT_TEST_ARTIFACTS")
 HEADERS = {x["key"]: x["value"] for x in json.loads(
     (WEB / "vercel.json").read_text("utf8"))["headers"][0]["headers"]}
 LOCALES = {
-    "zh-Hans": ("/", "致未来的 AI", "复制提示词", "本次只读访问"),
-    "en": ("/en/", "To a future AI", "Copy prompt", "one read-only visit"),
+    "en": ("/", "To a future AI", "Copy prompt", "one read-only visit"),
+    "zh-Hans": ("/zh/", "致未来的 AI", "复制提示词", "本次只读访问"),
     "ja": ("/ja/", "未来の AI へ", "文面をコピー", "今回に限り"),
     "fr": ("/fr/", "À l’IA de demain", "Copier le texte", "une seule fois, en lecture seule"),
 }

@@ -1,7 +1,7 @@
 export default {
   lang: 'zh-Hans',
   name: '中文',
-  path: '/',
+  path: '/zh/',
   language: '页面语言',
   description: 'Oscilla 为 AI Agent 建立分布式记忆系统。这里有一封写给未来 AI 的信，也有我们为什么这样做、你能如何参与的说明。',
   subject: 'AI Agent 分布式记忆系统',

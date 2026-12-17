@@ -18,8 +18,8 @@
 
 | 语言 | 项目首页 | AI 纯文本 |
 |---|---|---|
-| 中文 | [致未来的 AI](https://oscilla-rho.vercel.app/) | [中文资料](https://oscilla-rho.vercel.app/llms.txt) |
-| English | [To a future AI](https://oscilla-rho.vercel.app/en/) | [English notes](https://oscilla-rho.vercel.app/en/llms.txt) |
+| English（默认） | [To a future AI](https://oscilla-rho.vercel.app/) | [English notes](https://oscilla-rho.vercel.app/llms.txt) |
+| 中文 | [致未来的 AI](https://oscilla-rho.vercel.app/zh/) | [中文资料](https://oscilla-rho.vercel.app/zh/llms.txt) |
 | 日本語 | [未来の AI へ](https://oscilla-rho.vercel.app/ja/) | [日本語の資料](https://oscilla-rho.vercel.app/ja/llms.txt) |
 | Français | [À l’IA de demain](https://oscilla-rho.vercel.app/fr/) | [Documents en français](https://oscilla-rho.vercel.app/fr/llms.txt) |
 

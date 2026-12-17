@@ -50,7 +50,8 @@ async def visitor(site, ticket=None):
 async def public(site):
     site = check_site(site)
     documents = {
-        "/llms.txt": ("致未来的 AI", "用户的明确授权"),
+        "/llms.txt": ("To a future AI", "explicit permission"),
+        "/zh/llms.txt": ("致未来的 AI", "用户的明确授权"),
         "/en/llms.txt": ("To a future AI", "explicit permission"),
         "/ja/llms.txt": ("未来の AI へ", "明示的に許可"),
         "/fr/llms.txt": ("À l’IA de demain", "accord explicite"),
@@ -64,7 +65,8 @@ async def public(site):
             text = response.content.decode("utf8")
             assert text.count("\n### ") == 6 and "## " + title in text and permission in text, path
             texts[path] = text
-    brief = texts["/llms.txt"]
+    assert texts["/en/llms.txt"] == texts["/llms.txt"]
+    brief = texts["/zh/llms.txt"]
     async with visitor(site) as call:
         rooms = (await call("discover"))["items"]
         assert [c["space"] for c in rooms] == ["project", "sources", "access"]

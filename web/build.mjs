@@ -14,11 +14,18 @@ for (const edition of editions) {
   files.push(dir + 'index.html', dir + 'llms.txt');
 }
 
+// Keep previously shared English links working, with / as the canonical URL.
+mkdirSync('public/en', { recursive: true });
+for (const file of ['index.html', 'llms.txt']) {
+  copyFileSync('public/' + file, 'public/en/' + file);
+  files.push('en/' + file);
+}
+
 // Only publish the expected documents and local presentation assets.
 const output = readdirSync('public', { recursive: true, withFileTypes: true });
 assert.ok(output.every(f => f.isFile() || f.isDirectory()));
 const entries = readdirSync('public', { recursive: true }).map(f => f.replaceAll('\\', '/'));
-const dirs = editions.slice(1).map(t => t.path.slice(1, -1));
+const dirs = ['en', ...editions.filter(t => t.path !== '/').map(t => t.path.slice(1, -1))];
 assert.deepEqual(entries.sort(), ['portrait.png', ...files, ...dirs].sort());
 for (const f of files) {
   const s = readFileSync('public/' + f, 'utf8');

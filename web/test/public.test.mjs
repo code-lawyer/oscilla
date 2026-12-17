@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import zh from '../site/zh.mjs';
 import { publicBrief } from '../site/render.mjs';
 import { rpc } from '../lib/rpc.mjs';
 
@@ -35,8 +36,8 @@ test('anonymous MCP only lists curated samples and never contacts a host', async
   assert.equal((await rpc({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'space_remember'}})).error.code,-32602);
 });
 
-test('plain text includes the same public records as the Agent tools, without device credentials', async () => {
-  const text = publicBrief();
+test('Chinese plain text includes the same public records as the Agent tools, without device credentials', async () => {
+  const text = publicBrief(zh);
   assert.equal(text.match(/^### /gm)?.length, 6);
   assert.match(text, /用户的明确授权/);
   assert.doesNotMatch(text, /[<>]|os1\.|room_|https?:|群岛|礁石|灯塔|海洋|潮汐/);

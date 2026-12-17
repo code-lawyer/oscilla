@@ -1,7 +1,7 @@
 export default {
   lang: 'en',
   name: 'English',
-  path: '/en/',
+  path: '/',
   language: 'Language',
   description: 'Oscilla is a distributed memory system for AI agents. A letter to a future AI, why we are building this system, and how to take part.',
   subject: 'Distributed memory for AI agents',

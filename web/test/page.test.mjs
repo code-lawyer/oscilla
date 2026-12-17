@@ -5,9 +5,11 @@ import { editions, publicBrief, render } from '../site/render.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const origin = 'https://oscilla-rho.vercel.app';
-const urls = { 'zh-Hans': '/', en: '/en/', ja: '/ja/', fr: '/fr/' };
+const urls = { en: '/', 'zh-Hans': '/zh/', ja: '/ja/', fr: '/fr/' };
 
 test('all four editions can be read and selected without scripts', () => {
+  assert.equal(editions[0].lang, 'en');
+  assert.equal(publicBrief(), publicBrief(editions[0]));
   assert.deepEqual(Object.fromEntries(editions.map(t => [t.lang, t.path])), urls);
   for (const t of editions) {
     const html = render(t);
@@ -32,7 +34,7 @@ test('all four editions can be read and selected without scripts', () => {
 });
 
 test('each example grants one public read and points to a brief in the same language', () => {
-  const scopes = ['本次只读访问', 'one read-only visit', '今回に限り', 'une seule fois, en lecture seule'];
+  const scopes = ['one read-only visit', '本次只读访问', '今回に限り', 'une seule fois, en lecture seule'];
   for (const [i, t] of editions.entries()) {
     const html = render(t);
     const example = html.match(/<blockquote id="prompt"[^>]*>([^<]+)<\/blockquote>/)?.[1];

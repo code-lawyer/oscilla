@@ -4,13 +4,13 @@ import en from './en.mjs';
 import ja from './ja.mjs';
 import fr from './fr.mjs';
 
-export const editions = [zh, en, ja, fr];
+export const editions = [en, zh, ja, fr];
 const origin = 'https://oscilla-rho.vercel.app';
 const repository = 'https://github.com/code-lawyer/oscilla';
 
 // A plain-text reader gets the letter and the records without the sample
 // authorization. The original six Chinese notes keep their existing MCP IDs.
-export function publicBrief(t = zh) {
+export function publicBrief(t = en) {
   const parts = [
     '# Oscilla', t.subject, t.brief.permission,
     '## ' + t.title, t.address, t.dedication, '— ' + t.signature,
