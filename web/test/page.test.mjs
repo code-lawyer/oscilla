@@ -18,8 +18,7 @@ test('all four editions can be read and selected without scripts', () => {
     for (const other of editions) {
       assert.ok(html.includes(`hreflang="${other.lang}" href="${other.path}"`));
     }
-    assert.equal(html.match(/<a\b/g)?.length, 6);
-    assert.ok(html.includes(`rel="license" href="/artwork.txt">${t.credit}`));
+    assert.equal(html.match(/<a\b/g)?.length, 5);
     assert.match(html, /<a class="repo" href="https:\/\/github\.com\/code-lawyer\/oscilla" target="_blank" rel="noopener noreferrer"/);
     assert.doesNotMatch(html, /<(form|input|textarea|dialog|iframe|object)\b|海图|群岛|靠岸|岛屿|Agent 接入|undefined|\{url\}/iu);
     assert.equal(html.match(/<h2 /g)?.length, 3);
@@ -39,9 +38,11 @@ test('each example grants one public read and points to a brief in the same lang
     const example = html.match(/<blockquote id="prompt"[^>]*>([^<]+)<\/blockquote>/)?.[1];
     assert.ok(example.includes(scopes[i]));
     assert.deepEqual(example.match(/https?:\/\/\S+/g), [origin + t.path + 'llms.txt']);
-    assert.equal(html.match(/<button\b/g)?.length, 2);
+    assert.equal(html.match(/<button\b/g)?.length, 3);
     assert.match(html, /<button [^>]*id="copy"[^>]*hidden>/);
     assert.match(html, /<button [^>]*id="motion"[^>]*hidden>/);
+    assert.ok(html.includes('id="replay" hidden title="' + t.replay + '"'));
+    assert.ok(html.indexOf('id="message"') < html.indexOf('id="prompt"'));
     const text = publicBrief(t);
     assert.ok(!text.includes(t.prompt[0]) && text.includes(t.brief.permission));
     assert.equal(text.match(/^### /gm)?.length, 6);
@@ -51,8 +52,7 @@ test('each example grants one public read and points to a brief in the same lang
 });
 
 test('the static pages and animation have no device endpoint, account or network permission', () => {
-  for (const text of [...editions.map(render), read('../public/copy.js'), read('../public/particles.js'),
-    read('../public/figures.js'), read('../public/android.js'), read('../public/relief.js'), read('../public/page.css')]) {
+  for (const text of [...editions.map(render), read('../public/copy.js'), read('../public/particles.js'), read('../public/page.css')]) {
     assert.doesNotMatch(text, /\/api\/|\/mcp\b|space_(discover|enter|read|remember)|\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|localStorage|sessionStorage|\.cookie/i);
   }
   const headers = JSON.parse(read('../vercel.json')).headers.flatMap(rule => rule.headers);

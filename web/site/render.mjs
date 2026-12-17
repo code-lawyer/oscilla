@@ -46,10 +46,16 @@ export function render(t) {
   const languages = editions.map(l =>
     `<a lang="${l.lang}" hreflang="${l.lang}" href="${l.path}"${l === t ? ' aria-current="page"' : ''}>${l.name}</a>`
   ).join('\n        ');
-  const participate = `<h3>${escape(t.agents)}</h3>
-        <p>${escape(t.agentText)}</p>
-        <h3>${escape(t.people)}</h3>
-        <p>${escape(t.humanText)}</p>
+  const participate = `<div class="roles">
+          <div class="role">
+            <h3>${escape(t.agents)}</h3>
+            <p>${escape(t.agentText)}</p>
+          </div>
+          <div class="role">
+            <h3>${escape(t.people)}</h3>
+            <p>${escape(t.humanText)}</p>
+          </div>
+        </div>
         <div class="prompt">
           <div class="bar">
             <h4 id="prompt-title">${escape(t.promptTitle)}</h4>
@@ -58,8 +64,8 @@ export function render(t) {
               ${escape(t.copy)}
             </button>
           </div>
-          <blockquote id="prompt" aria-labelledby="prompt-title">${escape(prompt)}</blockquote>
           <p id="message" role="status" data-copied="${escape(t.copied)}" data-manual="${escape(t.manual)}">${escape(t.notice)}</p>
+          <blockquote id="prompt" aria-labelledby="prompt-title">${escape(prompt)}</blockquote>
         </div>`;
 
   return `<!doctype html>
@@ -100,10 +106,21 @@ export function render(t) {
         <p class="signature">${escape(t.signature)}</p>
       </div>
       <div class="display">
+        <span class="tick tl" aria-hidden="true"></span>
+        <span class="tick tr" aria-hidden="true"></span>
+        <span class="tick bl" aria-hidden="true"></span>
+        <span class="tick br" aria-hidden="true"></span>
         <div role="img" aria-label="${escape(t.portrait)}">
           <div class="still"></div>
         </div>
-        <button type="button" id="motion" aria-label="${escape(t.pause)}" data-pause="${escape(t.pause)}" data-play="${escape(t.play)}" hidden></button>
+        <div class="control">
+          <button type="button" id="replay" hidden title="${escape(t.replay)}" aria-label="${escape(t.replay)}">
+            <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.5">
+              <path d="M4 11a8 8 0 1 1 2 6M4 4v7h7"/>
+            </svg>
+          </button>
+          <button type="button" id="motion" aria-label="${escape(t.pause)}" data-pause="${escape(t.pause)}" data-play="${escape(t.play)}" hidden></button>
+        </div>
       </div>
     </article>
     ${section('what', '01', t.what, paragraphs(t.project))}
@@ -112,10 +129,7 @@ export function render(t) {
   </main>
   <footer>
     <time datetime="2026-12-15">2026-12-15</time>
-    <div>
-      <p>${escape(t.test)}</p>
-      <a class="credit" rel="license" href="/artwork.txt">${escape(t.credit)} · Scan the World · CC BY-SA 4.0</a>
-    </div>
+    <p>${escape(t.test)}</p>
   </footer>
 </body>
 </html>

@@ -1,342 +1,743 @@
-import { android, EYES, ARM, wrist, elbow } from './android.js';
-import { articulate, ease, sculpture } from './figures.js';
-
-const { sin, cos, abs, min, max, sqrt, PI } = Math;
-const tau = 2 * PI;
-export const period = 30;
-export const stillTime = 24;
-
-export function createCloud() {
-  let seed = 917;
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  const stone = sculpture(), robot = android();
-  const base = stone.filter(p => p.y > 323 && p.x > 261 + (p.y - 323) * .045);
-  const capacity = stone.length - robot.length;
-  for (let i = 0; i < capacity; i++) robot.push(base[Math.floor(i * base.length / capacity)]);
-  // Preserve a few actual positions through the interval between figures.
-  // The others travel independently, with the same phase, orbit and light.
-  const cell = p => Math.floor(p.x / 4) + Math.floor(p.y / 4) * 160;
-  const memory = new Map();
-  for (const [i, p] of robot.entries()) {
-    if (p.l > .41 && random() < .038) memory.set(cell(p), i);
-  }
-  const paired = new Map(), reserved = new Set();
-  for (const p of stone) {
-    const index = memory.get(cell(p));
-    if (index === undefined || p.l < .28) continue;
-    memory.delete(cell(p));
-    paired.set(p, robot[index]);
-    reserved.add(index);
-  }
-  const travelling = robot.filter((_, i) => !reserved.has(i));
-  const points = [];
-  function particle() {
-    const spark = random() ** 8;
-    const stream = random() < .58;
-    const r = stream ? .07 + random() ** .86 * .85 : sqrt(random()) * .87;
-    const spread = random() + random() + random() - 1.5;
-    return {
-      phase: random() * tau,
-      speed: .066 + random() * .105 + .061 * spark,
-      spark, r, stream,
-      turn: stream ? (random() < .5 ? 0 : PI) + r * 3.4 + spread * .96 : random() * tau,
-      lag: random(),
-      energy: .56 + random() * .58,
-      jitterX: random() - .5, jitterY: random() - .5,
-      size: 1.06 + .65 * random() + .54 * spark,
-    };
-  }
-  // Loose motes keep moving even when the sculpture is fully assembled.
-  for (let i = 0; i < 3000; i++) {
-    const p = particle();
-    p.stream = false;
-    if (i % 3 === 0) p.speed *= -.64;
-    p.turn = random() * tau;
-    p.r = sqrt(random()) * .79;
-    points.push(p);
-  }
-  const loose = points.length;
-  let next = 0;
-  for (const human of stone) {
-    const p = particle();
-    p.kept = paired.has(human);
-    p.human = human;
-    p.machine = paired.get(human) ?? travelling[next++];
-    p.fray = random() ** 5;
-    points.push(p);
-  }
-  return { points, loose };
+const { sin, cos, min, max, exp, abs, PI, hypot, floor, sqrt, pow } = Math;
+const clamp = (x) => max(0, min(1, x));
+function ease(x) {
+  const v = clamp(x);
+  return v * v * (3 - 2 * v);
 }
-
-function dot(data, width, height, x, y, size, alpha) {
-  if (alpha < .012 || x < 0 || y < 0 || x + size >= width || y + size >= height) return;
-  const endX = x + size, endY = y + size;
-  for (let j = Math.floor(y); j < endY; j++) {
-    const h = min(j + 1, endY) - max(j, y);
-    for (let i = Math.floor(x); i < endX; i++) {
-      const w = min(i + 1, endX) - max(i, x);
-      const k = 4 * (i + j * width) + 3;
-      data[k] += (255 - data[k]) * h * w * alpha;
-    }
-  }
+const bell = (x) => exp(-x * x);
+const blend = (a, b, k) => a + (b - a) * k;
+export function layerRange(count, layer) {
+  const bounds = [0, 0.51, 0.83, 1];
+  return [floor(bounds[layer] * count), floor(bounds[layer + 1] * count)];
 }
+export function relayState(u) {
+  const at = 5.7;
+  return {
+    incoming: ease(u / 0.84) * ease((6.12 - u) / 0.47),
+    travel: ease((u - 0.33) / (at - 0.33)),
+    echo: bell((u - at) / 0.54) + 0.34 * bell((u - at - 0.92) / 0.89),
+    outgoing: ease((u - at + 0.32) / 0.56) * ease((13.6 - u) / 3.8),
+    exit: ease((u - at) / 3.6),
+  };
+}
+export function beat(t) {
+  // Smoothly speed up or slow down without resetting the beat phase.
+  const p = t / 2.96 + 0.155 + 0.088 * sin(0.31 * t) + 0.039 * sin(0.57 * t);
+  const q = p - floor(p);
+  return (
+    (0.91 + 0.09 * cos(0.54 * t)) *
+    (bell((q - 0.155) / 0.056) +
+      (0.51 + 0.08 * sin(t * 0.35)) * bell((q - 0.306 - 0.009 * sin(t * 0.53)) / 0.079))
+  );
+}
+const PHI = (1 + sqrt(5)) / 2;
+const VERTS = [
+  [-1, PHI, 0],
+  [1, PHI, 0],
+  [-1, -PHI, 0],
+  [1, -PHI, 0],
+  [0, -1, PHI],
+  [0, 1, PHI],
+  [0, -1, -PHI],
+  [0, 1, -PHI],
+  [PHI, 0, -1],
+  [PHI, 0, 1],
+  [-PHI, 0, -1],
+  [-PHI, 0, 1],
+].map(([x, y, z]) => {
+  const len = hypot(x, y, z);
+  return [x / len, y / len, z / len];
+});
 
-function glow(data, width, height, x, y, r, alpha) {
-  const x0 = max(0, Math.floor(x - r)), x1 = min(width, x + r);
-  const y0 = max(0, Math.floor(y - r)), y1 = min(height, y + r);
-  for (let j = y0; j < y1; j++) {
-    for (let i = x0; i < x1; i++) {
-      const f = 1 - ((i + .5 - x) ** 2 + (j + .5 - y) ** 2) / (r * r);
-      if (f <= 0) continue;
-      const k = 4 * (j * width + i) + 3;
-      data[k] += (255 - data[k]) * alpha * f * f * f;
+const FACES = [
+  [0, 11, 5],
+  [0, 5, 1],
+  [0, 1, 7],
+  [0, 7, 10],
+  [0, 10, 11],
+  [1, 5, 9],
+  [5, 11, 4],
+  [11, 10, 2],
+  [10, 7, 6],
+  [7, 1, 8],
+  [3, 9, 4],
+  [3, 4, 2],
+  [3, 2, 6],
+  [3, 6, 8],
+  [3, 8, 9],
+  [4, 9, 5],
+  [2, 4, 11],
+  [6, 2, 10],
+  [8, 6, 7],
+  [9, 8, 1],
+];
+
+const EDGES = [];
+{
+  const seen = new Set();
+  for (const [a, b, c] of FACES) {
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      const k = u < v ? `${u}-${v}` : `${v}-${u}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        EDGES.push([u, v]);
+      }
     }
   }
 }
 
-// Travel to the first figure, release, gather again and lift the gaze.
-// Switch surfaces only while the travelling points are entirely in flight.
-export function flight(t, lag) {
-  if (t < 16) return 1 - ease((t - 3.38 - 1.68 * lag) / 2.97)
-    + ease((t - 11.83 - 1.52 * lag) / 2.63);
-  return 1 - ease((t - 16 - 1.54 * lag) / 2.46)
-    + ease((t - 25.24 - 1.54 * lag) / 2.96);
-}
-
-// The nearer forearm casts a soft shadow across the far arm as the hand
-// moves away from the chin. Work in the local space of its tapered shell.
-function shadow(p, [c, s, u, v]) {
-  if (p.x > 177 || p.y > 266 || p.z > 110) return 1;
-  const x = (p.x - u) * c + (p.y - v) * s - elbow[0];
-  const y = (p.y - v) * c - (p.x - u) * s - elbow[1];
-  const dx = wrist[0] - elbow[0], dy = wrist[1] - elbow[1];
-  const t = max(0, min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
-  const r = 20 - 9 * t;
-  return .04 + .96 * ease(((x - t * dx) ** 2 + (y - t * dy) ** 2 - r * r) / 340);
-}
-
-// Stage coordinates use the backing-store pixels of the full viewport.
-// Only the destination, never the orbital field, follows the letter on scroll.
-export function paint(cloud, buffer, seconds, stage) {
-  const { width, height, data } = buffer;
-  const { points, loose } = cloud;
-  const t = seconds % period;
-  const { cx = width / 2, cy = height / 2, size = min(width, height),
-    pixel = 1, presence = 1 } = stage ?? {};
-  const k = size / 552;
-  const machine = t >= 16;
-  const { bones, eye } = articulate(t);
-  const sway = .029 * sin(seconds * .68);
-  const pitch = .021 * cos(seconds * .49);
-  const centerX = width / 2 + (cx - width / 2) * .87;
-  const centerY = min(height * .68, height / 2 + (cy - height / 2) * .72);
-  const span = max(width * .64, min(width, height) * .89);
-  const tilt = -.28 + .14 * sin(seconds * .34);
-  const ct = cos(tilt), st = sin(tilt);
-  const bridge = ease((t - 13) / 5);
-  const gleam = ease((t - 12.7) / 1.9) * ease((19.25 - t) / 2);
-  const limit = presence > 0 ? points.length : loose;
-  // Transparent white. A single typed array fill avoids allocating per frame.
-  new Uint32Array(data.buffer, data.byteOffset, width * height).fill(0x00ffffff);
-  for (let i = 0; i < limit; i++) {
-    const p = points[i];
-    const ambient = i < loose;
-    const drift = sin(seconds * 1.32 + p.phase);
-    let x = 0, y = 0, a = 0, d = 0, shine = 0;
-    let fly = 1, trailX = 0, trailY = 0;
-    if (!ambient) {
-      const remnant = p.kept && t >= 10 && t < 24;
-      const q = machine ? p.machine : p.human;
-      const lag = .66 * p.lag + .34 * (1 - q.y / 544);
-      const stone = q.y > 333 && q.x > 264;
-      const shed = stone && !p.kept ? p.fray * (.09 + .084 * drift) : 0;
-      fly = remnant ? 0 : max(flight(t, lag), shed);
-      if (fly < 1) {
-        const [c, s, u, v] = bones[q.part];
-        let X = q.x * c - q.y * s + u, Y = q.x * s + q.y * c + v;
-        let light = machine && !q.part ? q.l * shadow(q, bones[ARM]) : q.l;
-        let z = q.z - 70;
-        if (remnant && t > 13 && t < 18) {
-          X = p.human.x + (p.machine.x - p.human.x) * bridge;
-          Y = p.human.y + (p.machine.y - p.human.y) * bridge;
-          light = p.human.l + (p.machine.l - p.human.l) * bridge;
-          z = p.human.z - 70 + (p.machine.z - p.human.z) * bridge;
-        }
-        x = cx + (X - 225 + z * sway + p.jitterX * 1.28 + drift * .37) * k;
-        y = cy + (Y - 255 + z * pitch + p.jitterY * 1.28 + .35 * cos(seconds + p.phase)) * k;
-        a = light * p.energy * (1.12 + drift * .13);
-        d = (p.size + .15) * k;
-        if (stone) a *= .86 + .14 * drift;
-        if (remnant && gleam > 0) {
-          const pulse = gleam * (.74 + .26 * drift);
-          a += pulse * .72;
-          d += .61 * k * pulse;
-          shine = .46 * pulse;
-        } else if (q.part === EYES) {
-          a *= eye;
-          d *= 1.28;
-          shine = eye * .24;
-        } else if (p.spark > .91 && light > .45) {
-          shine = a * .36;
-        }
-      }
-      // A short tangent behind the brightest travellers gives a sense of
-      // direction. Derive it from the same orbit, independent of frame rate.
-      if (p.spark > .83 && fly > 0 && fly < 1) {
-        trailX = fly - flight(t - .016, lag);
-        if (shed >= fly) trailX = 0;
-      }
-    }
-    if (fly > 0) {
-      const w = seconds * p.speed * (ambient ? .46 : 1);
-      const rot = w + p.turn;
-      const depth = .5 + .5 * sin(w * 2 + p.phase);
-      const r = p.r * (.89 + .19 * depth);
-      let sx, sy;
-      if (p.stream) {
-        const a = rot + .42 * sin(w + p.phase);
-        const rx = span * r * cos(a);
-        const ry = span * r * sin(a) * (.43 + .12 * depth);
-        sx = centerX + rx * ct - ry * st;
-        sy = centerY + ry * ct + rx * st;
-      } else {
-        sx = width * (.5 + r * cos(rot));
-        sy = height * (.5 + r * sin(rot));
-      }
-      const wind = fly * (1 - fly) * (.71 + .42 * drift);
-      const dx = sx - x, dy = sy - y;
-      if (trailX) {
-        const arc = (1 - 2 * fly) * (.71 + .42 * drift);
-        trailY = (dy + dx * arc) * trailX;
-        trailX *= dx - dy * arc;
-      }
-      x += dx * fly - dy * wind;
-      y += dy * fly + dx * wind;
-      const star = p.spark * (.37 + .63 * depth);
-      const power = (ambient ? .30 : .072) + star * (ambient ? 1.72 : 1.02);
-      const diameter = (.7 + star * (ambient ? 2.12 : 1.26)) * pixel;
-      a += (power * (.84 + .43 * drift) - a) * fly;
-      d += (diameter - d) * fly;
-      shine += (star * .44 - shine) * fly;
-    }
-    if (x < 0 || y < 0 || x >= width || y >= height) continue;
-    a = min(1, a) * (ambient ? 1 : presence);
-    // Use soft edges around the letter and controls. No orbit is clipped
-    // at a text boundary and a bright point never washes out a word.
-    if (stage?.text) {
-      const margin = 78 * pixel;
-      const gap = max(stage.text[0] - x, x - stage.text[2], stage.text[1] - y, y - stage.text[3]);
-      const word = .24 + .76 * ease((gap + 26 * pixel) / margin);
-      const prose = .31 + .69 * ease(min(y - stage.top, stage.bottom - y) / margin + .32);
-      a *= min(word, prose);
-    }
-    const luminous = a;
-    if (shine > .115) glow(data, width, height, x, y, d * 3.2, shine * luminous);
-    if (trailX && luminous > .15) {
-      for (let j = 1; j <= 5; j++) {
-        const back = j / 6;
-        dot(data, width, height, x - d * .5 - trailX * back, y - d * .5 - trailY * back,
-          d * .83, luminous * .42 * (1 - back));
-      }
-    }
-    dot(data, width, height, x - d * .5, y - d * .5, d, luminous);
-  }
+export function project(t, dx, dy, X, Y, R) {
+  let a = 0.36 + sin(t * 0.194) * 0.24 + dy * 0.26,
+    b = 0.34 + t * 0.129 + sin(t * 0.24) * 0.117 + dx * 0.38,
+    c = 0.13 + 0.12 * cos(t * 0.142);
+  const ca = cos(a),
+    sa = sin(a),
+    cb = cos(b),
+    sb = sin(b),
+    cc = cos(c),
+    sc = sin(c);
+  return VERTS.map(([x, y, z]) => {
+    const l = x * cb + z * sb,
+      m = z * cb - x * sb,
+      v = y * ca - m * sa;
+    const h = l * cc - v * sc,
+      k = l * sc + v * cc,
+      d = y * sa + m * ca;
+    const r = (R * 5) / (5 - d);
+    return { x: h, y: k, z: d, p: [X + h * r, Y + k * r] };
+  });
 }
 
 if (typeof document !== 'undefined') {
   const canvas = document.querySelector('#field');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas?.getContext('2d', { alpha: false });
   if (ctx) mount(canvas, ctx);
 }
-
 function mount(canvas, ctx) {
-  const destination = document.querySelector('.display');
-  const letter = document.querySelector('.letter');
-  const words = document.querySelector('.words');
-  const button = document.getElementById('motion');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const cloud = createCloud();
-  let buffer, stage, frame;
-  let running = !reduced.matches;
-  let elapsed = running ? 0 : stillTime;
-  let dirty = true, last = 0;
-
-  function layout() {
-    const width = max(1, canvas.clientWidth), height = max(1, canvas.clientHeight);
-    const scale = min(devicePixelRatio || 1, 2, sqrt(2300000 / (width * height)));
-    const w = max(1, Math.round(width * scale)), h = max(1, Math.round(height * scale));
-    if (!buffer || buffer.width !== w || buffer.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      buffer = ctx.createImageData(w, h);
-    }
-    const box = destination.getBoundingClientRect();
-    const text = words.getBoundingClientRect();
-    const hero = letter.getBoundingClientRect();
-    stage = {
-      cx: (box.left + box.width / 2) * scale,
-      cy: (box.top + box.height / 2) * scale,
-      size: min(box.height, box.width * 1.24) * scale,
-      pixel: scale * min(1, .55 + width / 2300),
-      presence: ease(min(box.bottom, height - box.top) / max(1, box.height * .64)),
-      top: hero.top * scale, bottom: hero.bottom * scale,
-      text: [text.left * scale, text.top * scale, text.right * scale, text.bottom * scale],
-    };
-    dirty = false;
+  // CSS coordinates, raster scale K, prism centre X,Y and radius R, signature ox,oy.
+  const sky = document.createElement('canvas'),
+    g = sky.getContext('2d', { alpha: false });
+  let W,
+    H,
+    K,
+    X,
+    Y,
+    R,
+    S,
+    ox,
+    oy,
+    opacity,
+    prose,
+    image,
+    density,
+    layoutDirty = true;
+  let seed = 81775;
+  function rand() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
   }
-
-  function render(now) {
-    frame = undefined;
-    if (document.hidden) return;
-    const delta = now - last;
-    // Only the few permanent lights move behind the long-form copy.
-    const due = running && delta >= (stage?.presence === 0 ? 1000 / 15 : 1000 / 30) - 1;
-    if (dirty || due) {
-      if (dirty) layout();
-      if (due) {
-        elapsed += min(delta, 90) / 1000;
-        last = now;
+  const normal = () => sqrt(-2 * Math.log(max(Number.EPSILON, rand()))) * cos(rand() * PI * 2);
+  const dust = Array.from({ length: 540 }, () => [rand(), rand(), rand(), rand() * 6, rand()]);
+  const beads = Array.from({ length: 51800 }, () => [
+    rand(),
+    normal() * 0.43,
+    normal(),
+    rand() ** 4,
+    rand() * 6.28,
+    rand(),
+    rand() < 0.06 ? 1 : 0,
+  ]);
+  const point = (x, y) => [x, y];
+  function glow(c, x, y, r, l) {
+    if (l < 0.001 || r <= 0) return;
+    let f = c.createRadialGradient(x, y, 0, x, y, r);
+    f.addColorStop(0, 'rgba(255,255,255,' + clamp(l) + ')');
+    f.addColorStop(0.25, 'rgba(255,255,255,' + clamp(l * 0.52) + ')');
+    f.addColorStop(0.6, 'rgba(255,255,255,' + clamp(l * 0.105) + ')');
+    f.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = f;
+    c.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  function line(c, a, b, width, alpha) {
+    if (alpha < 0.002) return;
+    c.beginPath();
+    c.moveTo(...a);
+    c.lineTo(...b);
+    c.lineWidth = width;
+    c.strokeStyle = 'rgba(255,255,255,' + clamp(alpha) + ')';
+    c.stroke();
+  }
+  function flare(c, x, y, r, l) {
+    glow(c, x, y, r * 11, l * 0.136);
+    glow(c, x, y, r * 3, l * 0.52);
+    glow(c, x, y, r * 1.15, l * 1.6);
+    for (let s of [-1, 1]) {
+      line(c, [x, y], [x + s * 5 * r, y], 0.52, l * 0.4);
+      line(c, [x, y], [x, y + s * 3 * r], 0.45, l * 0.3);
+    }
+  }
+  function ray(c, a, b, width, strength) {
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1],
+      len = hypot(dx, dy);
+    if (len < 1 || strength < 0.001) return;
+    c.save();
+    c.translate(...a);
+    c.rotate(Math.atan2(dy, dx));
+    const gr = c.createLinearGradient(0, 0, len, 0);
+    for (const [s, v] of [
+      [0, 0],
+      [0.08, 0.65],
+      [0.24, 1],
+      [0.63, 0.37],
+      [1, 0],
+    ])
+      gr.addColorStop(s, 'rgba(255,255,255,' + v * strength + ')');
+    c.strokeStyle = gr;
+    for (const f of [0.08, 0.35, 0.85, 1.8, 3.8]) {
+      c.globalAlpha = 0.055 + 0.33 * exp(-f * 2);
+      c.lineWidth = max(0.5, width * f);
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(len, 0);
+      c.stroke();
+    }
+    c.restore();
+  }
+  function pathY(u, t, j) {
+    const p = u - X / W,
+      m = W < 770,
+      a = S * (m ? 0.187 : 0.19),
+      f = m ? 6 : 8.1;
+    if (j === 2) return H * 0.78 + S * (0.115 * sin(7 * u + t * 0.125) + 0.05 * cos(11 * u - t * 0.21));
+    const sway = a * (sin(t * 0.18 + j * 3.5) * 0.39 + sin(p * 4.2 + t * 0.21) * 0.2);
+    return (
+      Y +
+      sway +
+      (j === 0
+        ? a * (-sin(p * f + t * 0.131 + 0.16) - p * 0.66 + 0.25 * cos(p * 14 - t * 0.16))
+        : a * (0.87 * sin(p * f * 0.86 - t * 0.16 + 0.28) - 0.2 * cos(p * 12 + t * 0.19) - p * 0.33))
+    );
+  }
+  const haze = document.createElement('canvas'),
+    soft = haze.getContext('2d');
+  const yarn = Array.from({ length: 108 }, () => [normal() * 0.43, rand(), rand() * 6.28, rand()]);
+  function silk(t, mx, my) {
+    // Sparse curved fibres. Their cross section shares the veil's motion.
+    g.save();
+    g.globalCompositeOperation = 'source-over';
+    const steps = 110,
+      width = W / steps;
+    for (let j = 0; j < 2; j++) {
+      const curve = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        curve.push([
+          pathY(u, t, j) + my * S * 0.033 * sin(3 * u),
+          S * (0.153 + 0.043 * sin(11 * u + 0.21 * t + j * 3)),
+          0.9 + 0.39 * cos(6.15 * u + t * (j === 1 ? -0.138 : 0.172) + j * 2.62 + mx * 0.21),
+          u * 8.3 - t * 0.219 + j * 1.85,
+        ]);
       }
-      paint(cloud, buffer, elapsed, stage);
-      ctx.putImageData(buffer, 0, 0);
+      const w = sky.width,
+        h = sky.height;
+      for (let i = j * 54; i < j * 54 + 54; i++) {
+        const [v, k, phase] = yarn[i];
+        const power =
+          (0.017 + 0.11 * k ** 3) *
+          bell(v * 1.47) *
+          (j === 0 ? 1 : 0.65) *
+          (W < 770 ? 0.42 : 1) *
+          opacity *
+          K;
+        let a = 0,
+          b = 0;
+        for (let s = 0; s <= steps; s++) {
+          const [base, rib, twist, p] = curve[s],
+            u = s / steps,
+            x = s * width;
+          const r = v + 0.044 * sin(phase + s * 0.064 - t * 0.17) + 0.016 * cos(s * 0.19 + phase + t * 0.3);
+          const y = base + rib * (r * twist + 0.169 * sin(4.2 * r + p));
+          const guard =
+            0.15 +
+            0.85 *
+              ease((max(0, x - prose.right, prose.left - x) + max(0, y - prose.bottom, prose.top - y)) / 110);
+          const limit =
+            0.15 + 0.85 * ease((y - 45) / 113) * ease((max(prose.bottom + R, Y + R * 1.65) - y) / 130);
+          const l = power * guard * limit * (0.38 + 0.62 * pow(sin(6 * u + t * 0.22 + j), 2));
+          let first = Math.ceil(((s - 1) * w) / steps),
+            end = Math.ceil((s * w) / steps);
+          if (s > 0 && max(b, l) > 0.002) {
+            for (let px = first; px < end; px++) {
+              const q = (px * steps) / w - s + 1;
+              const yy = blend(a, y * K, q),
+                iy = floor(yy);
+              if (iy < 0 || iy >= h - 1) continue;
+              const offset = iy * w + px,
+                weight = blend(b, l, q);
+              density[offset] += weight * (1 - yy + iy);
+              density[offset + w] += weight * (yy - iy);
+            }
+          }
+          a = y * K;
+          b = l;
+        }
+      }
     }
-    if (running) frame = requestAnimationFrame(render);
+    g.restore();
+  }
+  function weave(t, mx, my) {
+    const w = sky.width,
+      h = sky.height,
+      buf = image.data;
+    density.fill(0);
+    const count = floor(min(beads.length, max(17500, W * 27)));
+    const n = 360;
+    const left = prose.left * K,
+      right = prose.right * K,
+      top = prose.top * K,
+      bottom = prose.bottom * K;
+    for (let j = 0; j < 3; j++) {
+      const gain = j === 2 ? 0.16 + 0.06 * (1 - opacity) : opacity * (j === 0 ? 1 : 0.54);
+      if (gain < 0.005) continue;
+      const [first, end] = layerRange(count, j);
+      const table = new Float32Array((n + 2) * 5);
+      for (let i = 0; i < n + 2; i++) {
+        const u = i / n,
+          k = i * 5,
+          x = u * W;
+        const theta = 6.15 * u + t * (j === 1 ? -0.138 : 0.172) + j * 2.62 + mx * 0.21;
+        table[k] = (pathY(u, t, j) + my * S * 0.033 * sin(3 * u)) * K;
+        table[k + 1] = S * K * (0.153 + 0.043 * sin(11 * u + 0.21 * t + j * 3)) * (j === 2 ? 0.85 : 1);
+        table[k + 2] = 0.9 + 0.39 * cos(theta);
+        table[k + 3] = u * 8.3 - t * 0.219 + j * 1.85;
+        table[k + 4] = 0.54 + 0.46 * pow(cos(theta * 0.78 + 1), 2);
+      }
+      const dt = t * (j === 1 ? -0.009 : 0.012);
+      for (let i = first; i < end; i++) {
+        let [u, v, z, b, p, d, free] = beads[i];
+        u += dt * (0.6 + d * 0.72) + sin(t * 0.21 + p) * 0.004;
+        u -= floor(u);
+        const k = floor(u * n) * 5,
+          q = u * n - floor(u * n),
+          rib = table[k + 1] + q * (table[k + 6] - table[k + 1]);
+        const twist = table[k + 2] + q * (table[k + 7] - table[k + 2]),
+          phase = table[k + 3] + q * (table[k + 8] - table[k + 3]);
+        const fall = free ? sin(t * 0.33 + p) * 0.5 : 0,
+          off = v + fall;
+        const yy =
+          table[k] +
+          q * (table[k + 5] - table[k]) +
+          rib * (off * twist + 0.169 * sin(4.2 * off + phase) + z * (0.018 + 0.094 * abs(v) + free * 0.19));
+        const xx = u * w;
+        if (yy < 1 || yy > h - 2 || xx > w - 2) continue;
+        const dx = max(0, left - xx, xx - right),
+          dy = max(0, top - yy, yy - bottom);
+        const guard =
+          (0.21 + 0.79 * ease((dx + dy) / (W < 770 ? 46 * K : 98 * K))) *
+          (j === 2
+            ? 1
+            : 0.15 +
+              0.85 * ease((yy / K - 45) / 113) * ease((max(prose.bottom + R, Y + R * 1.65) - yy / K) / 130));
+        const strength =
+          gain *
+          guard *
+          table[k + 4] *
+          (0.73 + 0.27 * sin(t * (0.65 + d) + p)) *
+          (0.8 + 0.2 * cos(phase + v * 2));
+        const val =
+          (0.138 + 1.42 * b) * strength * (1.3 + 0.38 * K) * min(1.16, W / 760 + 0.35) * min(2.12, K ** 1.25);
+        const idx = floor(yy) * w + floor(xx),
+          fx = xx - floor(xx),
+          fy = yy - floor(yy);
+        density[idx] += val * (1 - fx) * (1 - fy);
+        density[idx + 1] += val * fx * (1 - fy);
+        density[idx + w] += val * (1 - fx) * fy;
+        density[idx + w + 1] += val * fx * fy;
+        if (b > 0.87) {
+          const a = val * (b - 0.87) * 2.9;
+          density[idx - 1] += a * 0.45;
+          density[idx - w] += a * 0.45;
+          density[idx + w + 1] += a * 0.25;
+          density[idx + w] += a * 0.6;
+          density[idx + 1] += a * 0.6;
+          density[idx] += a;
+        }
+      }
+    }
+    if (opacity > 0.001) silk(t, mx, my);
+    const pixels = new Uint32Array(buf.buffer);
+    for (let i = 0; i < density.length; i++) {
+      const l = density[i];
+      pixels[i] = l === 0 ? 0xff000000 : 0xff000000 + floor((221 * l) / (1 + l)) * 65793;
+    }
+    g.putImageData(image, 0, 0);
+    if (opacity > 0.001) {
+      // Separate low resolution scattering pass for a subtle glow around the folds.
+      const scale = 6;
+      if (W < scale || H < scale) return;
+      if (haze.width !== floor(W / scale) || haze.height !== floor(H / scale)) {
+        haze.width = floor(W / scale);
+        haze.height = floor(H / scale);
+      }
+      soft.drawImage(sky, 0, 0, haze.width, haze.height);
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = 0.41;
+      g.drawImage(haze, 0, 0, W, H);
+      g.restore();
+    }
+    g.save();
+    g.globalCompositeOperation = 'source-over';
+    for (const [x, y, z, p, k] of dust) {
+      const sx = ((x + 0.012 * sin(p + t * 0.13) + 1) % 1) * W,
+        sy = ((y + t * (0.003 + z * 0.011)) % 1) * H;
+      let l = (0.09 + 0.52 * z ** 3) * (0.68 + 0.32 * cos(t * 0.63 + p));
+      if (sx < prose.right && sx > prose.left && sy > prose.top && sy < prose.bottom) l *= 0.34;
+      if (z > 0.965) glow(g, sx, sy, 4.5 + k * 3, l * 0.27);
+      g.fillStyle = 'rgba(255,255,255,' + l + ')';
+      g.beginPath();
+      g.arc(sx, sy, 0.28 + z ** 4 * 1.07, 0, 6.284);
+      g.fill();
+    }
+    g.restore();
+  }
+  function crystal(t, pulse, echo, mx, my) {
+    const pts = project(t, mx, my, X, Y, R),
+      C = ctx;
+    const faces = FACES.map((f) => {
+      const [a, b, c] = f.map((i) => pts[i]);
+      // The centre of each regular face points along its outward normal.
+      const ux = a.x + b.x + c.x,
+        uy = a.y + b.y + c.y,
+        uz = a.z + b.z + c.z,
+        l = hypot(ux, uy, uz);
+      const x = ux / l,
+        y = uy / l,
+        z = uz / l;
+      const fres = pow(1 - abs(z), 2.5),
+        sun = clamp(-0.662 * x - 0.376 * y + 0.648 * z);
+      const glint = pow(sun, 36);
+      return { a: a.p, b: b.p, c: c.p, x, y, z, glint, fres };
+    }).sort((a, b) => a.z - b.z);
+    const gain = 0.75 + 0.38 * pulse + 0.43 * echo;
+    glow(C, X, Y, R * 1.6, (0.045 + 0.055 * pulse + 0.095 * echo) * opacity);
+    // Light leaving an illuminated facet changes direction with the face normal.
+    for (let f of faces) {
+      const k = ease((f.z - 0.14) / 0.38) * ease((-f.x + 0.2) / 0.8);
+      if (k < 0.01) continue;
+      const angle = 0.48 + f.y * 0.64 + f.x * 0.18;
+      const a = [X - R * f.x * 0.28, Y - R * f.y * 0.28];
+      for (let i = 0; i < 3; i++) {
+        const u = angle + i * 0.065,
+          l = R * (2.35 + i * 0.48 + 0.15 * sin(t * 0.28));
+        ray(
+          C,
+          a,
+          [X + l * cos(u), Y + l * sin(u)],
+          i === 0 ? R * 0.078 : R * 0.015,
+          (0.068 + 0.07 * pulse + 0.14 * echo) * k * opacity,
+        );
+      }
+    }
+    for (const f of faces) {
+      const { x, y, z, a, b, c, fres, glint } = f;
+      if (z < 0.159) continue;
+      C.save();
+      C.beginPath();
+      C.moveTo(...a);
+      C.lineTo(...b);
+      C.lineTo(...c);
+      C.closePath();
+      C.clip();
+      const scale = 1.035 + 0.21 * (1 - z);
+      const shift = R * (0.2 + 0.21 * (1 - z));
+      C.save();
+      C.translate(X - x * shift, Y - y * shift);
+      C.transform(scale + x * x * 0.19, x * y * 0.23, x * y * 0.21, scale + y * y * 0.21, 0, 0);
+      C.translate(-X, -Y);
+      C.globalAlpha = opacity;
+      C.drawImage(sky, 0, 0, W, H);
+      C.restore();
+      C.globalAlpha = opacity;
+      C.fillStyle = 'rgba(0,0,0,' + (0.28 + 0.26 * (1 - z)) + ')';
+      C.fill();
+      // Secondary reflection from an opposing internal facet.
+      C.save();
+      C.translate(X, Y);
+      C.rotate(0.48 + x * 0.52);
+      C.scale(1, -0.85);
+      C.translate(-X + x * R * 0.65, -Y + y * R * 0.61);
+      C.globalCompositeOperation = 'screen';
+      C.globalAlpha = opacity * (0.12 + 0.36 * fres);
+      C.drawImage(sky, 0, 0, W, H);
+      C.restore();
+      const lift = clamp(0.48 - 0.31 * x - 0.4 * y + 0.1 * z);
+      const spec = gain * (0.034 + 0.13 * lift ** 3 + 0.31 * fres + 0.27 * glint);
+      const grad = C.createLinearGradient(...a, (b[0] + c[0]) / 2, (b[1] + c[1]) / 2);
+      for (const [u, l] of [
+        [0, 1],
+        [0.14, 0.57],
+        [0.72, 0.07],
+        [1, 0.36],
+      ]) {
+        grad.addColorStop(u, 'rgba(255,255,255,' + clamp(l * spec) + ')');
+      }
+      C.fillStyle = grad;
+      C.fill();
+      const band = C.createLinearGradient(X + R * (x - y), Y - R, X - R * x, Y + R);
+      const k = 0.5 + 0.32 * sin(4 * x + 3 * y + t * 0.26);
+      const gloss = (0.028 + 0.21 * glint + 0.06 * fres) * gain;
+      for (let [pos, l] of [
+        [-0.16, 0],
+        [-0.014, 0.68],
+        [0, 1],
+        [0.008, 0.07],
+        [0.15, 0],
+      ])
+        band.addColorStop(k + pos, 'rgba(255,255,255,' + l * gloss + ')');
+      C.fillStyle = band;
+      C.fill();
+      C.restore();
+    }
+    for (const [i, j] of EDGES) {
+      const a = pts[i],
+        b = pts[j];
+      const z = (a.z + b.z) / 2,
+        x = (a.x + b.x) / 2,
+        y = (a.y + b.y) / 2;
+      const light =
+        0.05 + 0.5 * pow(clamp(0.5 - x * 0.5 - y * 0.4), 2) + 0.13 * sin(x * 7 + y * 6 + t * 0.14);
+      const front = ease((z + 0.42) / 0.71);
+      const alpha = opacity * gain * (0.027 + 0.043 * (1 - front) + front * max(0.014, light));
+      const glint = pow(clamp(-0.8 * x - 0.76 * y + 0.48 * z), 14);
+      line(C, a.p, b.p, 0.88, alpha);
+      line(C, a.p, b.p, 3, alpha * 0.14);
+      if (z > -0.14) {
+        const progress = 0.5 + 0.45 * sin(t * 0.32 + i);
+        const middle = [blend(a.p[0], b.p[0], progress), blend(a.p[1], b.p[1], progress)];
+        const strength = (glint + 0.37 * pow(clamp(0.74 + 0.26 * cos(i + t * 0.46)), 12)) * opacity * gain;
+        const grad = C.createLinearGradient(...a.p, ...b.p);
+        grad.addColorStop(0, 'transparent');
+        grad.addColorStop(progress, 'rgba(255,255,255,' + clamp(strength) + ')');
+        grad.addColorStop(1, 'transparent');
+        C.strokeStyle = grad;
+        C.lineWidth = 1.1;
+        C.beginPath();
+        C.moveTo(...a.p);
+        C.lineTo(...b.p);
+        C.stroke();
+        glow(C, ...middle, R * 0.12, 0.105 * strength);
+      }
+    }
+    for (let a of pts) {
+      const l = clamp(0.4 - 0.38 * a.x - 0.48 * a.y + 0.3 * a.z);
+      const shine = opacity * gain * pow(l, 3) * ease((a.z + 0.28) / 0.46);
+      if (shine > 0.035) flare(C, ...a.p, max(1, R * 0.014), shine * 0.9);
+    }
+    glow(C, X - R * 0.14, Y + R * 0.07, R * 0.87, opacity * (0.03 + 0.082 * pulse + 0.22 * echo));
+  }
+  function transmit(t, start, mx, my) {
+    const u = t - start,
+      b = beat(t),
+      { incoming: hot, travel, echo, outgoing, exit: distance } = relayState(u);
+    const tip = point(X - 0.14 * R, Y + 0.07 * R);
+    const from = point(ox, oy);
+    const mobile = W < 769 && H > W;
+    function track(s) {
+      const m = sin(PI * s);
+      const x = blend(ox, tip[0], s) + m * R * (mobile ? -0.33 : 0.11);
+      const base = blend(oy, tip[1], s);
+      const follow = pathY(x / W, t, 0) + my * S * 0.033 * sin((3 * x) / W);
+      const y = mobile
+        ? base + m * R * 0.24
+        : blend(base, follow, ease(s * 2.6) * ease((1 - s) * 3.6) * 0.87);
+      return [x, y];
+    }
+
+    if (opacity > 0.002) {
+      // The faint incoming scatter begins at the letter rather than above the header.
+      ray(g, tip, from, R * 0.048, opacity * (0.087 + 0.068 * b + 0.119 * hot));
+      if (hot > 0) {
+        const q = travel;
+        let prev = track(q);
+        for (let i = 1; i <= 62; i++) {
+          const next = track(max(0, q - i * 0.0038));
+          const k = (1 - i / 62) ** 2 * hot * opacity;
+          line(g, prev, next, 1, 0.66 * k);
+          glow(g, ...next, R * 0.068, 0.018 * k);
+          prev = next;
+        }
+        flare(g, ...track(q), max(2, R * 0.017), hot * opacity);
+        glow(g, ...track(q), 0.33 * R, 0.11 * hot * opacity);
+        glow(g, ...from, R * 0.11, 0.21 * hot * (1 - q) * opacity);
+      }
+    }
+    ctx.drawImage(sky, 0, 0, W, H);
+    if (opacity < 0.001) return;
+    crystal(t, b, echo, mx, my);
+    if (outgoing > 0) {
+      const a = outgoing * opacity;
+      const q = distance;
+      const goal = point(
+        min(W * 0.924, X + R * 2.05),
+        Y + R * (mobile ? 0.89 : 1.14) + 0.06 * R * sin(t * 0.35),
+      );
+      const exit = (s) => [
+        blend(tip[0], goal[0], s),
+        blend(tip[1], goal[1], s) - 0.15 * R * sin(Math.PI * s),
+      ];
+      ray(ctx, tip, goal, 2.1, a * ease((10 - u) / 3) * 0.44);
+      flare(ctx, ...exit(q), max(1.9, R * 0.016), a * (0.9 + 0.15 * sin(u * 3)));
+      glow(ctx, ...goal, R * 0.33, a * q * 0.14);
+      for (let i = 0; i < 6; i++) {
+        const k = ease((u - 8.6 - i * 0.32) / 0.95) * a;
+        glow(
+          ctx,
+          goal[0] + 0.105 * R * cos(i * 4) * i,
+          goal[1] + R * 0.071 * sin(i * 4) * i,
+          R * 0.041,
+          0.5 * k,
+        );
+      }
+    }
   }
 
+  const select = (s) => document.querySelector(s);
+  let play,
+    again,
+    frame = 0,
+    prev = 0,
+    elapsed = 0,
+    relay = 1.15,
+    next = 65,
+    tx = 0,
+    ty = 0,
+    mx = 0,
+    my = 0;
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)');
+  let running = !reduce.matches;
+  function measure() {
+    W = max(1, canvas.clientWidth);
+    H = max(1, canvas.clientHeight);
+    K = min(devicePixelRatio || 1, 2, sqrt(1680000 / (W * H)));
+    const w = Math.round(W * K),
+      h = Math.round(H * K);
+    if (!image || sky.width !== w || sky.height !== h) {
+      canvas.width = sky.width = w;
+      canvas.height = sky.height = h;
+      image = g.createImageData(w, h);
+
+      density = new Float32Array(w * h);
+      for (let c of [g, ctx]) c.setTransform(w / W, 0, 0, h / H, 0, 0);
+    }
+    const words = select('.words'),
+      box = select('.display');
+    prose = words.getBoundingClientRect();
+    const head = select('header').getBoundingClientRect();
+    const used = Math.ceil(head.height + prose.height + (H <= 740 ? 24 : 50));
+    if (box.style.getPropertyValue('--used') !== used + 'px') box.style.setProperty('--used', used + 'px');
+    const rect = box.getBoundingClientRect(),
+      sig = select('.signature');
+    let range = document.createRange();
+    range.selectNodeContents(sig);
+    const mark = range.getBoundingClientRect();
+    ox = min(mark.right + 21, prose.right - 8);
+    oy = mark.y + mark.height * 0.5;
+    X = rect.left + rect.width * 0.5;
+    Y = rect.top + rect.height * 0.49;
+    R = min(rect.width, rect.height) * 0.291;
+    S = min(900, W, H);
+    opacity = ease(min(rect.bottom, H - rect.top) / (rect.height * 0.67));
+    layoutDirty = false;
+  }
+  function draw(now) {
+    frame = 0;
+    if (document.hidden) return;
+    const dt = now - prev;
+    if (layoutDirty || dt >= (opacity < 0.01 ? 65 : 32) || !running) {
+      if (layoutDirty) measure();
+      if (running) {
+        elapsed += min(0.083, max(0, dt / 1000));
+        prev = now;
+        mx += (tx - mx) * 0.052;
+        my += (ty - my) * 0.052;
+        if (elapsed > next && opacity > 0.8) {
+          relay = elapsed;
+          next = elapsed + 48 + rand() * 35;
+        }
+      }
+      weave(elapsed, mx, my);
+      transmit(elapsed, relay, mx, my);
+    }
+    if (running) request();
+  }
+  function request() {
+    if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
+  }
   function refresh() {
-    dirty = true;
-    if (!document.hidden && frame === undefined) frame = requestAnimationFrame(render);
+    layoutDirty = true;
+    request();
   }
-
   function sync() {
-    cancelAnimationFrame(frame);
-    frame = undefined;
-    button.classList.toggle('paused', !running);
-    button.setAttribute('aria-label', running ? button.dataset.pause : button.dataset.play);
-    last = performance.now();
-    if (!document.hidden && (dirty || running)) frame = requestAnimationFrame(render);
-  }
-
-  last = performance.now();
-  render(last);
-  document.querySelector('.still').hidden = true;
-  button.hidden = false;
-  button.addEventListener('click', () => { running = !running; sync(); });
-  reduced.addEventListener('change', () => {
-    running = !reduced.matches;
-    if (!running) {
-      elapsed = stillTime;
-      dirty = true;
+    play.classList.toggle('paused', !running);
+    play.title = running ? play.dataset.pause : play.dataset.play;
+    play.setAttribute('aria-label', play.title);
+    prev = performance.now();
+    if (running || layoutDirty) request();
+    else {
+      cancelAnimationFrame(frame);
+      frame = 0;
     }
+  }
+  function restart() {
+    relay = elapsed;
+    next = elapsed + 60;
+    running = true;
+    sync();
+  }
+  const observer = new ResizeObserver(refresh);
+  for (const el of [select('header'), select('.words'), select('.display')]) observer.observe(el);
+  play = select('#motion');
+  again = select('#replay');
+  play.addEventListener('click', () => {
+    running = !running;
     sync();
   });
-  document.addEventListener('visibilitychange', sync);
-  window.addEventListener('scroll', refresh, { passive: true });
-  window.addEventListener('resize', refresh);
-  const observer = new ResizeObserver(refresh);
-  for (const node of [canvas, destination, letter, words]) observer.observe(node);
+  again.addEventListener('click', restart);
+  addEventListener('resize', refresh);
+  addEventListener('scroll', refresh, { passive: true });
+  addEventListener(
+    'pointermove',
+    (e) => {
+      tx = e.clientX / W - 0.5;
+      ty = e.clientY / H - 0.5;
+    },
+    { passive: true },
+  );
+  document.addEventListener('pointerleave', () => {
+    tx = ty = 0;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    } else sync();
+  });
+  reduce.addEventListener('change', () => {
+    running = !reduce.matches;
+    sync();
+  });
+
+  // Leave the poster visible until the first successful paint.
+  measure();
+  weave(0, 0, 0);
+  transmit(0, relay, 0, 0);
+  select('.still').hidden = true;
+  again.hidden = play.hidden = false;
   sync();
 }

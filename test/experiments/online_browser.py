@@ -17,7 +17,7 @@ LOCALES = {
     "fr": ("/fr/", "À l’IA de demain", "Copier le texte", "une seule fois, en lecture seule"),
 }
 FILES = {path: path[1:] + "index.html" for path, *_ in LOCALES.values()}
-FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "particles.js", "figures.js", "android.js", "relief.js", "portrait.png")})
+FILES.update({"/" + asset: asset for asset in ("page.css", "copy.js", "particles.js", "portrait.png")})
 
 
 def expect_frame(page):
@@ -48,7 +48,7 @@ def check_motion(page, reduced):
       let lit = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i] !== pixels[i+1] || pixels[i+1] !== pixels[i+2]) return false;
-        if (pixels[i+3] > 60) lit++;
+        if (pixels[i] > 60) lit++;
       }
       return lit > 500;
     }""")
@@ -61,13 +61,16 @@ def check_motion(page, reduced):
       await new Promise(done => setTimeout(done, 165));
       return before === window.paints;
     }""")
-    motion.press("Enter")
+    if reduced:
+        page.locator("#replay").press("Enter")
+    else:
+        motion.press("Enter")
     expect(motion).to_have_attribute("aria-label", motion.get_attribute("data-pause"))
     expect_frame(page)
     if not reduced:
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         expect(page.locator(".display")).not_to_be_in_viewport()
-        expect(motion).to_be_in_viewport()
+        expect(motion).not_to_be_in_viewport()
         expect_frame(page)
         assert page.locator("#field").evaluate("""c => {
           const box = c.getBoundingClientRect();
@@ -99,8 +102,8 @@ def check(browser, lang, width, height, mode="normal"):
     context.route("**/*", serve)
     page.add_init_script("""{
       window.paints = 0;
-      const paint = CanvasRenderingContext2D.prototype.putImageData;
-      CanvasRenderingContext2D.prototype.putImageData = function (...args) {
+      const paint = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
         if (this.canvas.isConnected) window.paints++;
         return paint.apply(this, args);
       };
@@ -119,8 +122,7 @@ def check(browser, lang, width, height, mode="normal"):
         expect(page.locator("h2")).to_have_count(3)
         expect(page.locator("nav a")).to_have_count(4)
         expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", path)
-        expect(page.get_by_role("link")).to_have_count(6)
-        expect(page.locator('a[rel="license"]')).to_have_attribute("href", "/artwork.txt")
+        expect(page.get_by_role("link")).to_have_count(5)
         repo = page.get_by_role("link", name="GitHub")
         expect(repo).to_have_attribute("href", "https://github.com/code-lawyer/oscilla")
         expect(repo).to_have_attribute("target", "_blank")
@@ -140,7 +142,11 @@ def check(browser, lang, width, height, mode="normal"):
             assert ("GET", ORIGIN + "/portrait.png") in requests
             assert ("GET", ORIGIN + "/particles.js") not in requests
         else:
-            expect(page.get_by_role("button")).to_have_count(2)
+            expect(page.get_by_role("button")).to_have_count(3)
+            if width <= 390:
+                box = page.locator(".display").bounding_box()
+                assert box["y"] + box["height"] <= height + 1, (lang, width, box)
+            expect(page.locator("#replay")).to_have_accessible_name(page.locator("#replay").get_attribute("title"))
             if mode in ("normal", "reduced"):
                 check_motion(page, reduced)
             button = page.get_by_role("button", name=copy)
@@ -178,6 +184,8 @@ if __name__ == "__main__":
             for language in LOCALES:
                 check(browser, language, 1440, 970)
                 check(browser, language, 390, 844)
+                check(browser, language, 375, 667)
+                check(browser, language, 320, 568)
                 check(browser, language, 320, 740, "manual")
                 check(browser, language, 1024, 768, "reduced")
                 check(browser, language, 768, 1000, "noscript")

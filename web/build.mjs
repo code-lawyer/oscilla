@@ -1,12 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { poster } from './site/poster.mjs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { editions, publicBrief, render } from './site/render.mjs';
 
-const scripts = ['copy.js', 'particles.js', 'figures.js', 'android.js', 'relief.js'];
-const files = ['page.css', 'artwork.txt', ...scripts];
-writeFileSync('public/portrait.png', poster());
+const scripts = ['copy.js', 'particles.js'];
+const files = ['page.css', ...scripts];
+copyFileSync('site/portrait.png', 'public/portrait.png');
 for (const edition of editions) {
   const dir = edition.path.slice(1);
   mkdirSync('public/' + dir, { recursive: true });

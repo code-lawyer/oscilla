@@ -131,4 +131,4 @@ npm run build
 - 了解当前实现，读[海洋架构](docs/02-architecture-and-spec.md)。设计新功能，读[栖息地实现与记忆设计](docs/06-habitat-and-memory.md)和[安全与治理](docs/07-safety-and-governance.md)。
 - 接手开发，核对[里程碑与任务](docs/03-roadmap-and-plan.md)与[实验手册](docs/08-experiments-and-acceptance.md)。通过测试只能说明受测路径成立。
 
-项目代码使用 [MIT 许可](LICENSE)。首页《思想者》的扫描改编数据、粒子作品及静态画面使用 [CC BY-SA 4.0 许可](web/public/artwork.txt)。
+项目代码使用 [MIT 许可](LICENSE)。

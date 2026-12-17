@@ -11,12 +11,8 @@
 
 ## 首页动画
 
-全屏[粒子场](./public/particles.js)在约 30 秒内完成一次循环。光点先从四周汇集成罗丹的《思想者》，在散开时留下少量光点，又聚成同样托腮的[机械思想者](./public/android.js)。[关节动画](./public/figures.js)让它逐渐抬头、摊开手、睁眼，再散回页面。人物的位置跟随首屏的信，光点可以越过这个区域飞到窗口四角。正文和导航附近会自动降低亮度。
+[粒子动画](./public/particles.js)在本地绘制三层光点轻纱。首屏的透明二十面体随双峰心跳明暗变化，各切面分别采样背后的光点，模拟玻璃折射和内部反射。打开页面约一秒后，一颗光点从署名出发，在晶体中短暂停留，随后在远处亮起。此后每隔约一分钟重现。展示区内可以重播这段接力、暂停或继续整个动画。重播会恢复播放。
 
-滚动到人物离开视窗后，仅绘制缓慢漂移的背景光点。切到后台时停止重绘。随时可以用右下角的按钮暂停或继续。系统偏好减少动态效果时默认停在机械思想者抬头的画面，禁用脚本时显示构建过程[生成的静态帧](./site/poster.mjs)。没有外部素材请求、摄像头权限或设备访问。
+滚动离开首屏后，晶体渐隐，仅保留低帧率的背景微光。切到后台时停止重绘。系统偏好减少动态效果时默认静止。页面不加载外部模型或第三方脚本，也不请求摄像头或设备权限。
 
-### 素材与许可
-
-人类雕塑及座石取自 Scan the World 的[《思想者》三维扫描](https://commons.wikimedia.org/wiki/File:Scan_the_World_-_The_Thinker_(Auguste_Rodin).stl)。为使雕塑面向信件，我们选取侧面视角并镜像，重新计算明暗、深度和接触阴影，提取为[表面采样数据](./public/relief.js)。机械身体由本站程序生成。原扫描、改编的表面数据、粒子作品及静态画面使用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可，详见[署名和改编说明](./public/artwork.txt)。渲染和取样代码沿用仓库的 MIT 许可。
-
-日常构建只需要 Node.js。若要复核表面数据，可从上述来源取得原始 STL，使用安装了 NumPy、SciPy 的 Python 3.10 以上环境，在仓库根目录运行 `python web/tools/sample_thinker.py <原始.stl> <输出.js>`。脚本先核对输入的 SHA-256，再生成供对比的数据。原始 STL 不进入仓库或部署包。
+普通构建只需要 Node.js，会将[静态帧](./site/portrait.png)复制到发布目录，供禁用脚本或不支持 Canvas 的浏览器显示。更改画面后，在已安装 Playwright 和 Chromium 的环境中从仓库根目录执行 `python -B web/tools/render_poster.py`，检查并提交更新后的静态帧。运行 `npm --prefix web run build` 后可用 `python -B test/experiments/online_browser.py` 回归四语页面。
