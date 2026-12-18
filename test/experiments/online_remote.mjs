@@ -5,6 +5,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 async function run() {
+  const startCpu = process.cpuUsage();
   const { values: opts, tokens } = parseArgs({ tokens: true, options: {
     site:{type:'string'}, read:{type:'string'}, write:{type:'string'}, accept:{type:'boolean'},
     'expect-offline':{type:'boolean'},
@@ -21,6 +22,7 @@ async function run() {
     assert(permit.origin === origin && permit.role === role && permit.expires > Date.now());
     assert(/^os1\.[\w-]+\.[\w-]{86}$/.test(permit.token));
     return async function call(name, args = {}, error = undefined) {
+      assert(permit.expires > Date.now());
       const id = durations.length + 1;
       const body = JSON.stringify({ jsonrpc:'2.0', id, method:'tools/call',
         params:{ name:'space_' + name, arguments:args } });
@@ -73,14 +75,18 @@ async function run() {
     if (ref) {
       const work = await read('read', { ...a, ...ref });
       assert(work.body === body && work.body_visit === author && work.body_visit !== later.visit_id);
+      assert.match(work.read_receipt, /^[A-Za-z0-9_-]{43}$/);
     }
     await read('leave', a);
     const other = await read('enter', b);
     assert(!ref || !other.items.some(i => i.id === ref.entry_id));
+    if (ref) await read('read', { ...b, ...ref }, 'UNAVAILABLE');
     await read('leave', b);
     state = ref ? 'saved-read-isolated' : 'read-only';
   }
+  const cpu = process.cpuUsage(startCpu);
   console.log(JSON.stringify({ state, platform:process.platform, node:process.version, durations,
+    cpuMs:Math.round((cpu.user + cpu.system) / 1000), peakRssKiB:process.resourceUsage().maxRSS,
     payloadSent:sent, payloadReceived:received }));
 }
 
