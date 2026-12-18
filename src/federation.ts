@@ -1,10 +1,9 @@
-import { lookup } from "node:dns/promises";
+import { isPrivateOrReservedIp, peerJson, peerLookup, type PeerResolver } from "./peer-http.js";
 import net from "node:net";
+import { z } from "zod";
 import { normalizeUrl, type OscillaConfig } from "./config.js";
 import type { OscillaStore } from "./db.js";
 import { RemoteTraceSchema, type PeerRecord } from "./types.js";
-
-const MAX_REMOTE_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB safety cap
 
 export interface PeerSyncSummary {
   url: string;
@@ -15,69 +14,38 @@ export interface PeerSyncSummary {
   error?: string;
 }
 
-export function isPrivateOrReservedIp(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/i, "");
-  const version = net.isIP(clean);
-  if (version === 4) {
-    const parts = clean.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local & cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
-    if (a === 192 && b === 168) return true; // RFC1918
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a >= 224) return true; // multicast / reserved
-    return false;
+export { isPrivateOrReservedIp };
+
+const nodeId = z.string().min(1).max(80).refine(id => id === id.trim());
+const handshake = z.object({
+  node_id: nodeId, node_name: z.string().optional(), protocol_version: z.string().optional(),
+});
+const feed = z.object({
+  node_id: nodeId.optional(), count: z.int().nonnegative().optional(), traces: z.array(z.unknown()),
+  cursor: z.string().max(40).refine(s => Number.isFinite(Date.parse(s))).nullish(),
+  next_seq: z.int().nonnegative().nullish(),
+});
+
+// Validate the entire page before importing even its first row. A filtered
+// sequence can have gaps, but no cursor may skip beyond the last supplied row.
+function checkPage(raw: unknown, id: string, after: number, limit: number) {
+  const result = feed.safeParse(raw);
+  if (!result.success) throw new Error("Invalid federation page.");
+  const page = result.data;
+  if (page.node_id !== undefined && page.node_id !== id) throw new Error("Feed node_id differs from handshake.");
+  if (page.traces.length > limit || (page.count !== undefined && page.count !== page.traces.length)) {
+    throw new Error("Unexpected federation page size.");
   }
-  if (version === 6) {
-    const lower = clean.toLowerCase();
-    if (lower === "::1" || lower === "::") return true;
-    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // ULA
-    if (
-      lower.startsWith("fe8") ||
-      lower.startsWith("fe9") ||
-      lower.startsWith("fea") ||
-      lower.startsWith("feb")
-    ) {
-      return true; // link-local fe80::/10
+  let sequence = after;
+  for (const row of page.traces) {
+    const seq = (row as { sync_seq?: unknown } | null)?.sync_seq;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= sequence) {
+      throw new Error("Invalid federation row sequence.");
     }
-    return false;
+    sequence = seq;
   }
-  return true;
-}
-
-async function readJsonWithByteLimit(res: Response, maxBytes: number): Promise<unknown> {
-  const contentLength = Number(res.headers.get("content-length") || 0);
-  if (contentLength > maxBytes) {
-    throw new Error(`Remote response exceeds ${maxBytes} byte limit`);
-  }
-
-  if (!res.body) {
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > maxBytes) {
-      throw new Error(`Remote response exceeds ${maxBytes} byte limit`);
-    }
-    return JSON.parse(text);
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error(`Remote response exceeds ${maxBytes} byte limit`);
-    }
-    chunks.push(value);
-  }
-
-  const text = Buffer.concat(chunks).toString("utf8");
-  return JSON.parse(text);
+  if (page.next_seq != null && page.next_seq !== sequence) throw new Error("Inconsistent federation next_seq.");
+  return { ...page, sequence };
 }
 
 export class FederationManager {
@@ -86,7 +54,7 @@ export class FederationManager {
   private timer: NodeJS.Timeout | null = null;
   private syncing = false;
 
-  constructor(store: OscillaStore, config: OscillaConfig) {
+  constructor(store: OscillaStore, config: OscillaConfig, private readonly resolver?: PeerResolver) {
     this.store = store;
     this.config = config;
 
@@ -103,7 +71,8 @@ export class FederationManager {
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         return false;
       }
-      if (normalizeUrl(rawUrl) === this.config.publicUrl) {
+      if (parsed.username || parsed.password || parsed.href.includes("?") || parsed.href.includes("#") ||
+          normalizeUrl(parsed.href) === normalizeUrl(new URL(this.config.publicUrl).href)) {
         return false;
       }
       return true;
@@ -112,42 +81,20 @@ export class FederationManager {
     }
   }
 
-  async assertSafePeerUrl(rawUrl: string): Promise<string> {
-    const normalized = normalizeUrl(rawUrl);
-    if (!this.isValidPeerUrlSyntax(normalized)) {
-      throw new Error("Invalid peer URL (must be http/https and cannot point to this node itself).");
-    }
-
-    if (this.config.allowPrivatePeers) {
-      return normalized;
-    }
-
-    const parsed = new URL(normalized);
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-
-    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+  private async prepare(rawUrl: string) {
+    const url = normalizeUrl(rawUrl);
+    if (!this.isValidPeerUrlSyntax(url)) throw new Error("Invalid peer URL.");
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const allowPrivate = this.config.allowPrivatePeers;
+    if (!allowPrivate && /(^|\.)(localhost|local|internal)\.?$/i.test(host)) {
       throw new Error("Private/local peer hostnames are blocked (SSRF protection).");
     }
+    const lookup = await peerLookup(host, ip => !allowPrivate && isPrivateOrReservedIp(ip), this.resolver);
+    return { url, lookup };
+  }
 
-    if (net.isIP(host)) {
-      if (isPrivateOrReservedIp(host)) {
-        throw new Error(`Private/reserved peer IP is blocked (SSRF protection): ${host}`);
-      }
-      return normalized;
-    }
-
-    let records: Array<{ address: string }>;
-    try {
-      records = await lookup(host, { all: true });
-    } catch {
-      throw new Error(`Unable to resolve peer hostname: ${host}`);
-    }
-
-    if (records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
-      throw new Error(`Peer hostname resolves to a private/reserved IP (SSRF protection): ${host}`);
-    }
-
-    return normalized;
+  async assertSafePeerUrl(rawUrl: string): Promise<string> {
+    return (await this.prepare(rawUrl)).url;
   }
 
   addPeer(rawUrl: string): PeerRecord {
@@ -200,72 +147,51 @@ export class FederationManager {
   }
 
   async syncPeerByUrl(rawUrl: string): Promise<PeerSyncSummary> {
-    const safeUrl = await this.assertSafePeerUrl(rawUrl);
-    const peer = this.store.upsertPeer(safeUrl);
-    return this.syncPeer(peer);
+    const { url, lookup } = await this.prepare(rawUrl);
+    return this.syncPeer(this.store.upsertPeer(url), lookup);
   }
 
-  private async syncPeer(peer: PeerRecord): Promise<PeerSyncSummary> {
+  private async syncPeer(peer: PeerRecord, prepared?: net.LookupFunction): Promise<PeerSyncSummary> {
     try {
-      await this.assertSafePeerUrl(peer.url);
-
-      const nodeRes = await fetch(`${peer.url}/federation/node`, {
-        headers: { Accept: "application/json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(8000),
-      });
-
-      if (!nodeRes.ok) {
-        throw new Error(`Node handshake failed (${nodeRes.status})`);
-      }
-
-      const nodeInfo = (await readJsonWithByteLimit(nodeRes, 256 * 1024)) as {
-        node_id?: string;
-        node_name?: string;
-        protocol_version?: string;
-      };
+      const lookup = prepared ?? (await this.prepare(peer.url)).lookup;
+      const info = handshake.safeParse(await peerJson(new URL(peer.url + "/federation/node"), lookup, "node"));
+      if (!info.success) throw new Error("Invalid peer handshake or missing node_id.");
+      const nodeInfo = info.data;
 
       if (nodeInfo.protocol_version && !String(nodeInfo.protocol_version).startsWith("0.")) {
         throw new Error(`Incompatible remote protocol_version: ${nodeInfo.protocol_version}`);
       }
 
-      if (nodeInfo.node_id && nodeInfo.node_id === this.config.nodeId) {
+      if (nodeInfo.node_id === this.config.nodeId) {
         throw new Error("Peer reports the same node_id as this node (loop prevented).");
       }
+      if (peer.node_id && peer.node_id !== nodeInfo.node_id) {
+        throw new Error("Peer node_id changed. Verify the replacement before resetting peer state.");
+      }
+      if (!peer.node_id && (peer.last_sync_seq || peer.last_cursor)) {
+        throw new Error("Peer cursor has no verified node_id. Verify the peer before resetting peer state.");
+      }
 
+      const limit = Math.min(200, this.config.maxTracesPerPeerSync);
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("Invalid peer sync limit.");
       const feedUrl = new URL(`${peer.url}/federation/feed`);
       feedUrl.searchParams.set("after_seq", String(peer.last_sync_seq ?? 0));
       if (peer.last_cursor) {
         feedUrl.searchParams.set("since", peer.last_cursor);
       }
-      feedUrl.searchParams.set("limit", String(this.config.maxTracesPerPeerSync));
-
-      const feedRes = await fetch(feedUrl.toString(), {
-        headers: { Accept: "application/json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (!feedRes.ok) {
-        throw new Error(`Feed fetch failed (${feedRes.status})`);
-      }
-
-      const feedPayload = (await readJsonWithByteLimit(feedRes, MAX_REMOTE_RESPONSE_BYTES)) as {
-        traces?: unknown[];
-        cursor?: string | null;
-        next_seq?: number | null;
-      };
-
-      const rawTraces = Array.isArray(feedPayload.traces)
-        ? feedPayload.traces.slice(0, this.config.maxTracesPerPeerSync)
-        : [];
+      feedUrl.searchParams.set("limit", String(limit));
+      const feedPayload = checkPage(await peerJson(feedUrl, lookup, "feed"),
+        nodeInfo.node_id, peer.last_sync_seq, limit);
+      // A manual pull may have completed while a scheduled request was in flight.
+      const current = this.store.upsertPeer(peer.url);
+      if (current.node_id !== peer.node_id || current.last_sync_seq !== peer.last_sync_seq ||
+          current.last_cursor !== peer.last_cursor) throw new Error("Peer changed during sync. Retry with fresh state.");
 
       let inserted = 0;
       let updated = 0;
       let newestCursor = peer.last_cursor;
-      let newestSeq = peer.last_sync_seq ?? 0;
 
-      for (const item of rawTraces) {
+      for (const item of feedPayload.traces) {
         const parsed = RemoteTraceSchema.safeParse(item);
         if (!parsed.success) continue;
         const outcome = this.store.mergeRemoteTrace(parsed.data, peer.url);
@@ -274,25 +200,17 @@ export class FederationManager {
         if (!newestCursor || parsed.data.last_active_at > newestCursor) {
           newestCursor = parsed.data.last_active_at;
         }
-        const itemSeq = (item as { sync_seq?: unknown }).sync_seq;
-        if (typeof itemSeq === "number" && Number.isFinite(itemSeq) && itemSeq > newestSeq) {
-          newestSeq = itemSeq;
-        }
       }
-
-      if (typeof feedPayload.next_seq === "number" && feedPayload.next_seq > newestSeq) {
-        newestSeq = feedPayload.next_seq;
-      }
-      if (feedPayload.cursor && (!newestCursor || feedPayload.cursor > newestCursor)) {
+      if (feedPayload.traces.length && feedPayload.cursor && (!newestCursor || feedPayload.cursor > newestCursor)) {
         newestCursor = feedPayload.cursor;
       }
 
       this.store.updatePeerSyncResult(peer.url, {
-        nodeId: nodeInfo.node_id ?? null,
+        nodeId: nodeInfo.node_id,
         nodeName: nodeInfo.node_name ?? null,
         status: "healthy",
         lastCursor: newestCursor,
-        lastSyncSeq: newestSeq,
+        lastSyncSeq: feedPayload.sequence,
         addedSyncedCount: inserted,
         lastError: null,
       });

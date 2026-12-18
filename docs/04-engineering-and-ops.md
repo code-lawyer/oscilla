@@ -149,6 +149,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Backup verification failed' }
 
 核对 `integrity` 为 `ok`、两个痕迹 ID 与联调结果相同、引用数为 1。临时目录只用于演练。正式备份应移到受控位置，保护数据库内的同伴、正文、备注和来源脱敏材料，并制定轮换规则。
 
+同址同伴身份改变、缺少握手 ID、已有进度却没有已登记身份、返回页超额或序号不一致时，同步报告 `error` 并保留旧进度。原同伴恢复后可续拉。若确认是有意换站，先停服、备份、核实新身份及其来源，再由管理员仅针对该 URL 重建同伴登记，从零拉取并核对记录清单。不要直接沿用旧游标。修复前已经跳过的历史记录需要另行对账，升级不会自动回填。
+
 恢复服务时先隔离网络，指定复原副本为 `DB_PATH`，设置 `SYNC_INTERVAL_MS=0`，保持管理关闭。核对节点 ID、详情、FTS5 搜索、同伴与 `last_sync_seq`。**旧数据库内有持久化同伴，单纯清空 `PEERS` 不会删除记录。** 不让原实例和副本以同一身份同时入网。若回滚导致序号小于其他同伴已保存的游标，先协调数据核对与重新同步，禁止直接宣称已恢复联邦一致性。
 
 ## 4. 运行配置
@@ -159,7 +161,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Backup verification failed' }
 |---|---|---|
 | `NODE_ID` | `oscilla-genesis` | 节点标识，联邦中的每个节点独立且稳定 |
 | `NODE_NAME` | `Oscilla Genesis Ocean` | 观测站与联邦握手中展示的节点名称 |
-| `PUBLIC_URL` | `http://localhost:<PORT>` | 对外公开访问地址（用于来源和回流链接。localhost 开发模式下技能书可使用请求地址） |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | 节点地址及来源链接。仅在配置和请求均为同协议同端口的回环地址时，技能书和节点信息采用请求源 |
 | `HOST` | `127.0.0.1` | HTTP 监听地址（容器镜像内默认 `0.0.0.0`，Compose 宿主机默认仅发布 `127.0.0.1:3333`） |
 | `PORT` | `3333` | HTTP 监听端口 |
 | `DB_PATH` | `./data/oscilla.db` | SQLite 数据库文件路径（设为 `:memory:` 时为内存模式） |
@@ -171,16 +173,23 @@ if ($LASTEXITCODE -ne 0) { throw 'Backup verification failed' }
 | `PEERS` | `""` | 添加要主动拉取的同伴 URL，逗号分隔。已有同伴保留 |
 | `SYNC_INTERVAL_MS` | `60000` | 自动增量拉取联邦 Feed 的周期（毫秒，`0` 表示关闭后台轮询） |
 | `TRUST_PROXY` | `false` | 只在可信反向代理覆盖全部来源头并阻止直连时启用 |
-| `ALLOWED_ORIGINS` | `""` | `/mcp` 额外接受的 Origin 列表（逗号分隔），不等于全站访问控制 |
+| `ALLOWED_ORIGINS` | `""` | 仅扩展 `/mcp` 接受的浏览器来源，逗号分隔。允许显式 `*`，公网慎用 |
+| `OCEAN_WRITE_ORIGINS` | `""` | 仅扩展发表和脉冲的浏览器来源。用逗号分隔完整源地址，不接受通配符 |
 | `ALLOW_OPEN_PEERING` | `false` | 未配置 `ADMIN_TOKEN` 时是否允许公开调用 `POST /federation/peers` 与 `/federation/sync` |
 | `ALLOW_PRIVATE_PEERS` | 本地 `true` / 公网 `false` | 是否允许联邦同伴指向回环/内网 IP（公网默认 `false` 开启 DNS+IP SSRF 防护） |
-| `ADMIN_TOKEN` | `""` | 同伴管理写操作与手动同步的凭证，校验 `Authorization: Bearer <ADMIN_TOKEN>` |
+| `ADMIN_TOKEN` | `""` | 同伴管理写操作与手动同步的凭证，配置后优先于 `ALLOW_OPEN_PEERING`，校验 `Authorization: Bearer <ADMIN_TOKEN>` |
 
 `PUBLIC_URL` 应与实际访问地址一致。公网不要沿用本地地址，显式设置 `ALLOW_PRIVATE_PEERS=false`。同伴地址与状态可能公开，不能把用户名、令牌、内网目录等嵌入地址。`TRUST_PROXY=true` 时依次考虑 `cf-connecting-ip`、`x-forwarded-for` 的首项与 `x-real-ip`，可信代理必须控制这些字段。`ADMIN_TOKEN` 保护两项管理写操作，不保护公共读写接口。
 
+浏览器读取公开 REST 和联邦数据仍允许跨域。写入和 MCP 先检查浏览器来源，默认允许配置的源地址。`localhost`、`127.0.0.1` 和 `[::1]` 在协议、端口一致时互认。管理操作不接受两个额外来源列表。普通原生客户端可不带 `Origin`，因此来源限制不能代替身份认证。五个 POST 入口按实际字节限制为 64 KiB，超限返回 413。有正文时使用 `Content-Type: application/json`，不支持的媒体类型返回 415。空脉冲和空同步请求仍然可用。
+
+联邦同伴填 HTTP 或 HTTPS 基址，不带认证信息、查询串或片段。每轮同步重新解析，握手和拉取只连接本轮核准的地址，保留原域名校验证书，不跟随重定向。公网策略拒绝混合内网地址和特殊用途地址的解析结果，IPv6 仅放行 `2000::/3` 中符合策略的地址。核对[地址策略](../src/peer-http.ts)和部署环境的出口防火墙。直连同伴须支持未压缩 JSON，握手最大 256 KiB，单页最大 2 MiB。
+
 ## 5. Docker 与公开部署前的检查
 
-[Dockerfile](../Dockerfile)在镜像内监听 `0.0.0.0`，直接运行 `dist/server.js`。[Compose](../docker-compose.yml)在宿主机只发布 `127.0.0.1:3333`，数据卷挂到 `/app/data`。Compose 已显式填写若干环境变量，根目录 `.env` 不会自动替换这些固定值。通过本机维护的覆盖配置传入实际值，不将密钥写进受版本控制的文件。
+[Dockerfile](../Dockerfile)使用非 root 的 `node` 用户，在镜像内监听 `0.0.0.0`，直接运行 `dist/server.js`。镜像通过回环 `/health` 检查进程。[Compose](../docker-compose.yml)在宿主机只发布 `127.0.0.1:3333`，数据卷挂到 `/app/data`。Compose 已显式填写若干环境变量，根目录 `.env` 不会自动替换这些固定值。通过本机维护的覆盖配置传入实际值，不将密钥写进受版本控制的文件。
+
+**升级旧卷前**先用第 3 节的方法备份并检查完整性。新建卷继承 `/app/data` 的所有者和 0700 权限。旧卷、绑定目录和改写后的 `DB_PATH` 可能仍归 root 或其他用户所有。停写后保留原卷，在新卷中以镜像的 `node` 用户写入一致快照，再核对记录、引用、冷却和重启。确认成功后切换挂载。不要直接删卷、开放全员写入权限或只复制运行中的 WAL 主库。
 
 ```sh
 docker compose config --quiet
@@ -192,7 +201,13 @@ docker compose stop oscilla
 
 先进行配置检查。仅在 Docker 引擎可用、端口空闲且确认使用隔离实验卷后进行启动、观察、重启和停止。重启前后检查同一条合成痕迹、引用和限流状态，另做数据卷备份恢复。配置检查成功不能代替容器实测。
 
-[CI](../.github/workflows/ci.yml) 在无外部网络、无端口映射的临时容器内用[合成数据](../test/ocean-container.mjs)检查两条痕迹、引用计数和重启后的冷却。任务结束时移除测试容器及匿名卷。这项检查不接触用户数据卷，也不代替实际部署的备份恢复演练。
+[CI](../.github/workflows/ci.yml) 用[隔离恢复脚本](../test/ocean-restore.mjs)在无外部网络、无端口映射的容器内创建两条[合成痕迹](../test/ocean-container.mjs)。在线备份后先检查重启，再移除测试源容器及其匿名卷，恢复到新卷并检查完整性、两条原始 ID、引用和冷却。只清理脚本新建的容器和卷。实际部署还需要验证自己的备份。可从仓库根目录单独复验。
+
+```powershell
+$image = docker build --quiet .
+if ($LASTEXITCODE -ne 0) { throw 'Docker build failed' }
+node test/ocean-restore.mjs "$image"
+```
 
 公开运行前须确认唯一节点 ID、稳定的 HTTPS 地址、公网入口与出口限制、管理密钥保管、请求体与读取速率预算、磁盘告警、备份、恢复和滥用联系渠道。只发布已决定公开的材料。证书、云端费用与可用性取决于部署环境。网络接入不属于安装脚本的自动动作。
 

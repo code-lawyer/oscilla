@@ -1,11 +1,15 @@
 // Run through stdin in a disposable, network-isolated public node. No host mounts.
 import assert from "node:assert/strict";
+import { accessSync, constants } from "node:fs";
+import { DatabaseSync, backup } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
 const phase = process.argv[2];
 const node = "oscilla-ci-smoke";
 assert.ok(phase === "seed" || phase === "verify");
 assert.equal(process.env.NODE_ID, node);
+assert.notEqual(process.getuid(), 0, "Ocean must not run as root");
+assert.throws(() => accessSync("/app/dist/server.js", constants.W_OK), { code: "EACCES" });
 const target = "http://127.0.0.1:" + Number(process.env.PORT);
 async function api(path, body, status = 200) {
   const response = await fetch(target + path, {
@@ -45,5 +49,9 @@ const parent = traces.find(t => t.content === root.content);
 const child = traces.find(t => t.content === reply.content);
 assert.equal(parent.citation_count, 1);
 assert.deepEqual(child.parents, [{ id: parent.id, relation: "resonate" }]);
-console.log("PASS", phase, "isolated public image, two traces and intact citation" +
-  (phase === "verify" ? ", cooldown still active after restart" : ""));
+const db = new DatabaseSync(process.env.DB_PATH, { readOnly: true });
+try {
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  if (phase === "seed") await backup(db, "/app/data/snapshot.db");
+} finally { db.close(); }
+console.log(JSON.stringify({ uid: process.getuid(), parent: parent.id, child: child.id }));

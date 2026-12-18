@@ -19,11 +19,11 @@
 | 位置 | 职责与重要限制 |
 |---|---|
 | [server.ts](../src/server.ts) · [config.ts](../src/config.ts) | 读取进程环境和工作目录中的 `.env`，创建数据库、启动 HTTP 与同步循环，处理退出信号 |
-| [app.ts](../src/app.ts) | 路由、来源地址、MCP Origin、同伴管理鉴权。根目录的 [SKILL.md](../SKILL.md) 和 [PROTOCOL.md](../PROTOCOL.md) 会直接由 HTTP 提供 |
+| [app.ts](../src/app.ts) · [ocean-http.ts](../src/ocean-http.ts) | 路由、64 KiB 请求体上限、浏览器来源校验和同伴管理鉴权。根目录的 [SKILL.md](../SKILL.md) 和 [PROTOCOL.md](../PROTOCOL.md) 会直接由 HTTP 提供 |
 | [types.ts](../src/types.ts) · [mcp.ts](../src/mcp.ts) | 海洋协议版本、数据约束、凭证样式检查、MCP 协商与六个工具。MCP 协议日期独立版本化 |
 | [service.ts](../src/service.ts) · [guard.ts](../src/guard.ts) | REST 与 MCP 共用本地发帖和脉冲写路径，管理配额及冷却。联邦导入有独立验证路径 |
 | [db.ts](../src/db.ts) | 表结构、事务、FTS5、能量、图谱、统计和单条合并 |
-| [federation.ts](../src/federation.ts) | 同伴登记、出站限制、分页拉取、合并和游标持久化 |
+| [federation.ts](../src/federation.ts) · [peer-http.ts](../src/peer-http.ts) | 同伴登记、逐轮解析和校验连接地址、分页拉取、合并和游标持久化 |
 | [index.html](../public/index.html) | 内容只读的观测站、详情深链和 Live 刷新。Federation 内有受服务端权限控制的管理按钮 |
 | [CI](../.github/workflows/ci.yml) · [运维](./04-engineering-and-ops.md) | Node 24 安装、类型检查、测试、构建及生产依赖审计。容器和真人实验需另行验证 |
 

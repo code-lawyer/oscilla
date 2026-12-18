@@ -16,6 +16,7 @@ export interface OscillaConfig {
   allowPrivatePeers: boolean;
   trustProxy: boolean;
   allowedOrigins: string[];
+  writeOrigins?: string[];
   adminToken: string;
   rateLimitPerMinute: number;
   emitCooldownSec: number;
@@ -50,16 +51,16 @@ export function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-function isLocalPublicUrl(url: string): boolean {
+export function isLocalPublicUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return (
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && (
       parsed.hostname === "localhost" ||
       parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "::1"
+      parsed.hostname === "[::1]"
     );
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -107,6 +108,7 @@ export function loadConfig(overrides: Partial<OscillaConfig> = {}): OscillaConfi
       overrides.allowPrivatePeers ?? parseBoolEnv(process.env.ALLOW_PRIVATE_PEERS, localMode),
     trustProxy: overrides.trustProxy ?? parseBoolEnv(process.env.TRUST_PROXY, false),
     allowedOrigins: overrides.allowedOrigins ?? parseCsvEnv(process.env.ALLOWED_ORIGINS),
+    writeOrigins: overrides.writeOrigins ?? parseCsvEnv(process.env.OCEAN_WRITE_ORIGINS),
     adminToken: overrides.adminToken ?? (process.env.ADMIN_TOKEN || ""),
     rateLimitPerMinute:
       overrides.rateLimitPerMinute ?? Number(process.env.RATE_LIMIT_PER_MINUTE ?? 30),

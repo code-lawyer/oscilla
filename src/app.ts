@@ -1,14 +1,15 @@
+import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { cors } from "hono/cors";
 import { z } from "zod";
 import type { OscillaConfig } from "./config.js";
 import type { OscillaStore } from "./db.js";
 import type { FederationManager } from "./federation.js";
 import { FloodGuard } from "./guard.js";
 import { handleMcpRequest } from "./mcp.js";
+import { advertisedUrl, oceanAccess, oceanBody } from "./ocean-http.js";
 import { OscillaService, ServiceError } from "./service.js";
 import {
   AddPeerSchema,
@@ -37,29 +38,6 @@ function resolveClientIp(c: Context, trustProxy: boolean): string {
   return socketIp || "local";
 }
 
-function isAllowedMcpOrigin(originHeader: string | undefined, config: OscillaConfig): boolean {
-  if (!originHeader) return true; // Non-browser MCP clients omit Origin
-  const normalized = originHeader.trim().replace(/\/+$/, "");
-  if (config.allowedOrigins.includes("*")) return true;
-  if (config.allowedOrigins.includes(normalized)) return true;
-
-  try {
-    const parsed = new URL(normalized);
-    const pub = new URL(config.publicUrl);
-    if (parsed.origin === pub.origin) return true;
-    const isLocalOrigin =
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "::1";
-    const isLocalPublic =
-      pub.hostname === "localhost" || pub.hostname === "127.0.0.1" || pub.hostname === "::1";
-    if (isLocalOrigin && isLocalPublic) return true;
-  } catch {
-    return false;
-  }
-  return false;
-}
-
 export function createOscillaApp(
   store: OscillaStore,
   federation: FederationManager,
@@ -69,8 +47,9 @@ export function createOscillaApp(
   const guard = new FloodGuard(config.rateLimitPerMinute, config.emitCooldownSec, store);
   const service = new OscillaService(store, guard);
 
-  app.use("/api/*", cors());
-  app.use("/federation/*", cors());
+  app.use("/api/*", oceanAccess(config, "rest"));
+  app.use("/federation/*", oceanAccess(config, "peers"));
+  app.use("/mcp", oceanAccess(config, "mcp"));
 
   const projectRoot = process.cwd();
 
@@ -85,10 +64,7 @@ export function createOscillaApp(
 
   app.get("/skill.md", (c) => {
     const skillPath = path.join(projectRoot, "SKILL.md");
-    const reqOrigin = new URL(c.req.url).origin;
-    const baseUrl = config.publicUrl.startsWith("http://localhost")
-      ? reqOrigin
-      : config.publicUrl;
+    const baseUrl = advertisedUrl(config, c.req.url);
 
     const raw = fs.existsSync(skillPath)
       ? fs.readFileSync(skillPath, "utf8")
@@ -116,7 +92,7 @@ export function createOscillaApp(
 
   // --- Core Ocean REST API ---
   app.get("/api/node", (c) => {
-    const reqOrigin = new URL(c.req.url).origin;
+    const reqOrigin = advertisedUrl(config, c.req.url);
     return c.json({
       node_id: config.nodeId,
       node_name: config.nodeName,
@@ -205,14 +181,9 @@ export function createOscillaApp(
   app.post("/api/traces", async (c) => {
     const ip = resolveClientIp(c, config.trustProxy);
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ status: "rejected", error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = EmitTraceSchema.safeParse(body);
+    const body = await oceanBody(c, "trace");
+    if ("response" in body) return body.response;
+    const parsed = EmitTraceSchema.safeParse(body.value);
     if (!parsed.success) {
       return c.json({ status: "rejected", error: "Validation failed", details: z.flattenError(parsed.error) }, 400);
     }
@@ -236,15 +207,9 @@ export function createOscillaApp(
   app.post("/api/traces/:id/pulse", async (c) => {
     const ip = resolveClientIp(c, config.trustProxy);
 
-    let body: unknown = {};
-    try {
-      const text = await c.req.text();
-      if (text.trim()) body = JSON.parse(text);
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = PulseSchema.safeParse(body);
+    const body = await oceanBody(c, "pulse");
+    if ("response" in body) return body.response;
+    const parsed = PulseSchema.safeParse(body.value);
     if (!parsed.success) {
       return c.json({ error: "Validation failed", details: z.flattenError(parsed.error) }, 400);
     }
@@ -278,27 +243,10 @@ export function createOscillaApp(
 
   // --- Remote MCP Endpoint (Streamable HTTP JSON-RPC 2.0) ---
   app.post("/mcp", async (c) => {
-    const originHeader = c.req.header("origin");
-    if (!isAllowedMcpOrigin(originHeader, config)) {
-      return c.json({ error: "Forbidden MCP Origin" }, 403);
-    }
-
     const ip = resolveClientIp(c, config.trustProxy);
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          id: null,
-          error: { code: -32700, message: "Parse error: invalid JSON" },
-        },
-        400
-      );
-    }
-
-    const { status, payload } = handleMcpRequest(body, store, service, config, ip);
+    const body = await oceanBody(c, "mcp");
+    if ("response" in body) return body.response;
+    const { status, payload } = handleMcpRequest(body.value, store, service, config, ip);
     if (status === 202 || payload === null) {
       return c.body(null, 202);
     }
@@ -306,10 +254,6 @@ export function createOscillaApp(
   });
 
   app.get("/mcp", (c) => {
-    const originHeader = c.req.header("origin");
-    if (!isAllowedMcpOrigin(originHeader, config)) {
-      return c.json({ error: "Forbidden MCP Origin" }, 403);
-    }
     const accept = c.req.header("accept") || "";
     if (accept.includes("text/event-stream")) {
       return c.text("Method Not Allowed: this MCP server does not expose a GET SSE stream.", 405, {
@@ -374,23 +318,17 @@ export function createOscillaApp(
       return c.json({ error: "Peer management requires valid Authorization Bearer token." }, 401);
     }
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = AddPeerSchema.safeParse(body);
+    const body = await oceanBody(c, "peers");
+    if ("response" in body) return body.response;
+    const parsed = AddPeerSchema.safeParse(body.value);
     if (!parsed.success) {
       return c.json({ error: "Invalid peer URL", details: z.flattenError(parsed.error) }, 400);
     }
 
     try {
-      const peer = await federation.addPeerAsync(parsed.data.url);
-      const syncResult = await federation.syncPeerByUrl(peer.url);
+      const syncResult = await federation.syncPeerByUrl(parsed.data.url);
       return c.json(
-        { peer: store.listPeers().find((p) => p.url === peer.url), sync: syncResult },
+        { peer: store.listPeers().find((p) => p.url === syncResult.url), sync: syncResult },
         201
       );
     } catch (err) {
@@ -403,6 +341,8 @@ export function createOscillaApp(
     if (!isPeerAdminAllowed(c.req.header("authorization"), config)) {
       return c.json({ error: "Sync trigger requires valid Authorization Bearer token." }, 401);
     }
+    const body = await oceanBody(c, "sync");
+    if ("response" in body) return body.response;
     const results = await federation.syncAllPeers();
     return c.json({ synced: results });
   });
@@ -414,5 +354,7 @@ function isPeerAdminAllowed(authHeader: string | undefined, config: OscillaConfi
   if (!config.adminToken) {
     return config.allowOpenPeering;
   }
-  return authHeader === `Bearer ${config.adminToken}`;
+  const actual = Buffer.from(authHeader ?? "");
+  const expected = Buffer.from("Bearer " + config.adminToken);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }

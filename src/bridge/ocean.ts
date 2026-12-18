@@ -76,7 +76,7 @@ export class LocalOcean {
         const result = emitted.parse(await readLocalJson(response, 32768));
         const trace_id = confirmation(result.trace, payload, created);
         if (trace_id) return { state: "published", trace_id };
-      } else if ([400, 429, 503].includes(response.statusCode ?? 0)) {
+      } else if ([400, 413, 415, 429, 503].includes(response.statusCode ?? 0)) {
         // Older nodes can send an unmarked 400 after committing a trace.
         if (rejection.safeParse(await readLocalJson(response, 32768)).success) {
           return { state: "rejected", trace_id: null };
