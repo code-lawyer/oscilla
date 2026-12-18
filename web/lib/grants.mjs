@@ -6,6 +6,9 @@ export const nonce = () => randomBytes(16).toString('base64url');
 export const validId = x => typeof x === 'string' && /^[a-zA-Z0-9_-]{22}$/.test(x);
 export const lifetime = 10 * 60_000;
 export const windowMs = 12_000;
+const maxBoxChars = 175_000;
+// Unpadded base64url includes the 12-byte IV and 16-byte authentication tag.
+const maxPlainBytes = Math.floor(maxBoxChars * 3 / 4) - 12 - 16;
 export const publicPart = key => createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64url');
 function requireValid(ok) {
   if (!ok) throw new Error('DENIED');
@@ -36,10 +39,13 @@ export function authorize(text, pub, origin, side, now = Date.now()) {
   return grant;
 }
 
+export class ExpiredEnvelope extends Error {}
+
 export function checkEnvelope(msg, now = Date.now()) {
   requireValid(msg && validId(msg.guest) && validId(msg.id) && Number.isSafeInteger(msg.until) &&
-    now < msg.until && msg.until <= now + windowMs + 10_000 && typeof msg.box === 'string' &&
-    msg.box.length <= 175_000 && /^[\w-]{39,}$/.test(msg.box) && Object.keys(msg).length === 4);
+    msg.until <= now + windowMs + 10_000 && typeof msg.box === 'string' &&
+    msg.box.length <= maxBoxChars && /^[\w-]{39,}$/.test(msg.box) && Object.keys(msg).length === 4);
+  if (now >= msg.until) throw new ExpiredEnvelope('DENIED');
 }
 
 function aad(grant, msg, direction) {
@@ -48,11 +54,16 @@ function aad(grant, msg, direction) {
 
 // Both HTTPS endpoints can process plaintext. The queue receives no ticket, key, title or plaintext.
 export function seal(grant, id, direction, until, content) {
+  let plaintext = JSON.stringify(content);
+  if (Buffer.byteLength(plaintext) > maxPlainBytes) {
+    requireValid(direction === 'out');
+    plaintext = JSON.stringify({error:content.action === 'remember' ? 'CHECK_RESULT' : 'LIMIT'});
+  }
   const meta = { guest: grant.id, id, until };
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(grant.key, 'base64url'), iv);
   cipher.setAAD(aad(grant, meta, direction));
-  const data = cipher.update(JSON.stringify(content), 'utf8');
+  const data = cipher.update(plaintext, 'utf8');
   const box = Buffer.concat([iv, data, cipher.final(), cipher.getAuthTag()]).toString('base64url');
   const msg = { ...meta, box };
   checkEnvelope(msg);

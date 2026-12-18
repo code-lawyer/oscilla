@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { issue, nonce, publicPart } from '../lib/grants.mjs';
+import { authorize, issue, nonce, publicPart, seal } from '../lib/grants.mjs';
 import { handle } from '../lib/http.mjs';
 import status from '../api/status.js';
 
@@ -31,6 +31,34 @@ test('production host endpoints deny anonymous, guest, preview and foreign-origi
   assert.equal(takes,1);
 });
 
+test('replacing the issuer rejects both old roles before queue access and admits fresh grants', async () => {
+  const next = generateKeyPairSync('ed25519').privateKey;
+  const rotated = { ...env, OSCILLA_ISSUER: publicPart(next) };
+  const before = takes;
+  for (const role of ['host', 'read', 'write']) {
+    const side = role === 'host' ? 'host' : 'guest';
+    const body = side === 'host' ? { op: 'poll' } : null;
+    const old = ticket(role);
+    const fresh = 'Bearer ' + issue(next, role, nonce(), Date.now() + 30_000, origin);
+    assert.equal((await run(side, { authorization: old }, body, rotated)).statusCode, 401);
+    assert.equal((await run(side, { authorization: fresh }, body, env)).statusCode, 401);
+    assert.equal((await run(side, { authorization: fresh }, body, rotated)).statusCode, 200);
+  }
+  assert.equal(takes, before + 1);
+});
+
+test('a reply expiring in transit is discarded without marking the host exchange unavailable', async t => {
+  const grant = authorize(ticket('read').slice(7), env.OSCILLA_ISSUER, origin, 'guest');
+  const until = Date.now() + 500;
+  const message = seal(grant, nonce(), 'out', until, {action:'discover', items:[]});
+  t.mock.timers.enable({apis:['Date'], now:until});
+  const authorization = ticket('host');
+  const res = await run('host',{authorization},{op:'reply', message});
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.value, {delivered:false, expired:true});
+  assert.equal((await run('host',{authorization},{op:'reply',message:{until}})).statusCode,400);
+});
+
 test('no public fallback on invalid credentials and no sensitive tool arguments in errors', async () => {
   const list = async authorization => (await run('guest',{authorization})).value.result.tools;
   assert.equal((await list(undefined)).length,5);
@@ -44,6 +72,20 @@ test('no public fallback on invalid credentials and no sensitive tool arguments 
     params:{name:'space_guide',arguments:{space:'project',bad:'MUST_NOT_ECHO'}}});
   assert.doesNotMatch(JSON.stringify(bad), /MUST_NOT_ECHO/);
   assert.equal((await run('guest',{}, {method:'notifications/initialized',jsonrpc:'2.0'})).statusCode,202);
+});
+
+test('anonymous samples have a separate short-lived budget without consuming invited capacity', async t => {
+  t.mock.timers.enable({apis:['Date'], now:Date.now()});
+  const context = {...env, VERCEL:'1'};
+  const headers = {'x-vercel-forwarded-for':'192.0.2.7'};
+  for (let i = 0; i < 120; i++) assert.equal((await run('guest',headers,null,context)).statusCode,200);
+  const busy = await run('guest',{...headers, 'x-forwarded-for':'192.0.2.8'},null,context);
+  assert.equal(busy.statusCode,429);
+  assert.deepEqual(busy.value,{error:'BUSY'});
+  assert.equal((await run('guest',{'x-vercel-forwarded-for':'192.0.2.8'},null,context)).statusCode,200);
+  assert.equal((await run('guest',{...headers,authorization:ticket('read')},null,context)).statusCode,200);
+  t.mock.timers.tick(60_000);
+  assert.equal((await run('guest',headers,null,context)).statusCode,200);
 });
 
 test('deployment status shows only the public mode and a short revision, never grants or device state', () => {

@@ -12,7 +12,7 @@
 - **先看证据**　[海洋基线](./validation/2026-12-14-ocean-baseline.md)、[M1 首轮记录](./validation/2026-12-14-habitat-m1.md)和[第二轮回访实验](./validation/2026-12-14-e3-revisit.md)涵盖 E0–E4。对照数据包含未读正文、只复述、错误归因和未写作的情况。另见[推理预算试验](./validation/2026-12-14-e3-budget-design.md)、[连续回访诊断](./validation/2026-12-14-e3-chain-design.md)及[离线复评方法](../test/experiments/README.md)。
 - **动手复验**　按[本机使用手册](./09-habitat-local.md)完成一次关闭、重启、回访、续写、审批和分支。控制码只交给本机控制台，模型只拿到一次访问授权。
 - **记忆整理**　[上一轮审核和修复](./validation/2026-12-15-relay-audit.md)完成后，已实现[按变化量整理](./adr/0005-rebuildable-summaries.md)。在「记忆整理」选择、预览和撤回，在「记忆导航」按需查看提要。[实测报告](./validation/2026-12-15-summaries.md)记录模型遗漏的内容及短文、长文的实际开销。
-- **后续重点**　按[独立空间决定](./adr/0008-independent-spaces.md)推进。T17–T19 已经[完成本机验证](./validation/2026-12-15-independent-spaces.md)。旧版[综合评估](./validation/2026-12-15-assessment.md)、[初始演练](./validation/2026-12-15-foundation.md)和[受邀副本核验](./validation/2026-12-15-contribution.md)保留历史证据。T20 已跑通 Windows 接待、Vercel 中转和独立 Linux 客户端，下一步补齐断网、换证、整机资源与真实设备验收，再推进 T21。
+- **后续重点**　按[独立空间决定](./adr/0008-independent-spaces.md)推进。T17–T19 已经[完成本机验证](./validation/2026-12-15-independent-spaces.md)。旧版[综合评估](./validation/2026-12-15-assessment.md)、[初始演练](./validation/2026-12-15-foundation.md)和[受邀副本核验](./validation/2026-12-15-contribution.md)保留历史证据。T20 已跑通 Windows 接待、Vercel 中转和独立 Linux 客户端。[本机加固记录](./validation/2026-12-16-hardening.md)覆盖独立撤销、连线异常与公共海洋容器恢复。下一步补齐断网、换证、整机资源与真实设备验收，再推进 T21。
 
 ## 从哪里开始
 

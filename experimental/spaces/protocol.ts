@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HabitatError, label, ref, requireThat, textValue } from "../../src/habitat/common.js";
 import { versionRef } from "../../src/habitat/memory.js";
-import { address, card, command, inputs } from "./space.js";
+import { address, card, command, inputs, readReceipt } from "./space.js";
 
 const discover = z.strictObject({ space: address.optional(), topic: label.max(32).optional(), random: z.boolean().optional() });
 export const tools = { discover, ...inputs, remember: inputs.remember.partial({ operation_id: true }) };
@@ -27,7 +27,8 @@ const replies = z.discriminatedUnion("action", [
       state: z.string().max(20), writer: z.string().max(20), interpretation: z.null(),
       excerpts: z.array(textValue.max(256)).max(3) })).max(8) }),
   versionRef.extend({ action: z.literal("read"), space: address, name: label, tags: z.array(label.max(32)).max(8),
-    body: textValue.max(16 * 1024), body_visit: stay.nullable(), references: z.array(versionRef.nullable()).max(3) }),
+    body: textValue.max(16 * 1024), body_visit: stay.nullable(), read_receipt: readReceipt,
+    references: z.array(versionRef.nullable()).max(3) }),
   versionRef.extend({ action: z.literal("remember"), space: address, operation_id: inputs.remember.shape.operation_id, status: z.literal("saved") }),
   z.strictObject({ action: z.literal("leave"), space: address, status: z.literal("left") }),
 ]);

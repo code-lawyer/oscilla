@@ -8,38 +8,49 @@ import type { Pilot } from "./identity.js";
 
 type Grant = { id: string; role: Access; end: number };
 type Guest = {
-  grant: Grant; revoked?: boolean; space?: string;
+  grant: Grant; slot: string; revoked?: boolean; space?: string;
   proof?: { value: string; space: string; until: number };
 };
 const message = z.strictObject({
   action: z.string(), args: z.record(z.string(), z.unknown()), proof: z.string().optional(),
 });
-const roles: Access[] = ["read", "write"];
 export type Invite = { origin: string; token: string; role: Access; expires: number };
+export type AssignedInvite = Invite & { slot: string };
 
 // One launch, one isolated set of invitations. No network listener or filesystem paths in requests.
 export class Desk {
   readonly expires = Date.now() + lifetime;
   readonly host: string;
-  readonly invites: Invite[] = [];
+  private readonly round = nonce();
+  private readonly issued = new Map<string, AssignedInvite>();
+  get invites() { return [...this.issued.values()]; }
   private readonly visitors = new Map<string, Guest>();
   private readonly rooms = new Map<string, Space>();
   private readonly seen = new Map<string, number>();
   private closed = false;
 
   constructor(private readonly pilot: Pilot, private readonly writable: boolean) {
-    const round = nonce();
-    const sign = (role: string) => issue(pilot.privateKey, role, round, this.expires, pilot.origin);
-    this.host = sign("host");
-    for (const role of roles) {
-      if (role === "write" && !writable) continue;
-      const token = sign(role);
-      const grant: Grant = authorize(token, pilot.issuer, pilot.origin, "guest");
-      this.visitors.set(grant.id, { grant });
-      this.invites.push({ origin: pilot.origin, role, token, expires: this.expires });
-    }
+    this.host = issue(pilot.privateKey, "host", this.round, this.expires, pilot.origin);
+    this.invite("read");
+    if (writable) this.invite("write");
     try { this.enable(0); this.enable(1); }
     catch (e) { this.close(); throw e; }
+  }
+
+  invite(role: Access): AssignedInvite {
+    requireThat(!this.closed && Date.now() < this.expires &&
+      (role === "read" || (role === "write" && this.writable)), "DENIED");
+    // Keep revoked slots for the round. Never reuse a label or inherit a visit.
+    requireThat(this.visitors.size < 16, "LIMIT");
+    const count = [...this.visitors.values()].filter(g => g.grant.role === role).length;
+    const slot = role + "-" + (count + 1);
+    const { privateKey, issuer, origin } = this.pilot;
+    const token = issue(privateKey, role, this.round, this.expires, origin);
+    const grant: Grant = authorize(token, issuer, origin, "guest");
+    this.visitors.set(grant.id, { grant, slot });
+    const invite = { origin, role, token, expires: this.expires, slot };
+    this.issued.set(slot, invite);
+    return invite;
   }
 
   enable(index: number) {
@@ -68,11 +79,16 @@ export class Desk {
     room.close();
   }
 
-  revoke(role: Access) {
-    const guest = [...this.visitors.values()].find(g => g.grant.role === role);
-    requireThat(guest && !guest.revoked, "DENIED");
-    guest.revoked = true;
-    this.release(guest);
+  revoke(target: string) {
+    const guests = [...this.visitors.values()].filter(g =>
+      !g.revoked && (g.grant.role === target || g.slot === target));
+    requireThat(guests.length, "DENIED");
+    for (const guest of guests) guest.revoked = true;
+    for (const guest of guests) {
+      this.release(guest);
+      this.issued.delete(guest.slot);
+    }
+    return guests.map(g => g.slot);
   }
 
   status() {
@@ -86,6 +102,7 @@ export class Desk {
     for (const room of this.rooms.values()) room.close();
     this.rooms.clear();
     this.visitors.clear();
+    this.issued.clear();
     this.seen.clear();
   }
 
@@ -142,6 +159,9 @@ export class Desk {
       result = { error: e instanceof HabitatError ? e.code : input?.action === "remember" ? "CHECK_RESULT" : "UNAVAILABLE" };
     }
     if (Date.now() >= until) return null;
-    return seal(guest.grant, id, "out", until, result);
+    // Encoding rechecks the deadline. A missing receipt is local to this request:
+    // execute() may already have committed, so never retry it or report a failed save.
+    try { return seal(guest.grant, id, "out", until, result); }
+    catch { return null; }
   }
 }

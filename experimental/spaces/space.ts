@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
+import { createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, sign, timingSafeEqual, verify, type KeyObject } from "node:crypto";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -38,12 +38,24 @@ export function verifyHost(nonce: string, identity: unknown) {
   return card;
 }
 export type Access = "read" | "write";
+export const readReceipt = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const citation = versionRef.extend({ read_receipt: readReceipt });
+
+// Only the body reply carries this proof. A guide, a summary, or even a host
+// lookup followed by a lost reply cannot supply it. Never persist the proof.
+function receipt(token: string, space: string, { entry_id, revision }: MemoryRef) {
+  return createHmac("sha256", token).update(JSON.stringify(["oscilla/read/1", space, entry_id, revision]))
+    .digest("base64url");
+}
+
 export const inputs = {
   enter: z.strictObject({ space: address }),
   summaries: summaryQuery.extend({ space: address }),
   guide: tools.guide.extend({ space: address }),
   read: versionRef.extend({ space: address }),
-  remember: tools.remember.omit({ if_current: true }).extend({ space: address }),
+  remember: tools.remember.omit({ if_current: true }).extend({
+    space: address, references: z.array(citation).max(3).default([]),
+  }),
   leave: z.strictObject({ space: address }),
 };
 export const command = z.discriminatedUnion("action", [
@@ -165,7 +177,8 @@ export class Space {
   }
 
   visit(connection: string, role: Access, input: unknown) {
-    const { action, space, ...data } = parse(command, input);
+    const request = parse(command, input);
+    const { action, space, ...data } = request;
     requireThat(space === this.card.space, "UNAVAILABLE");
     this.prune();
     const current = this.visits.get(connection);
@@ -187,10 +200,15 @@ export class Space {
     if (action === "guide") return { action, space, ...this.h.guide(token, data) };
     if (action === "read") {
       const { entry_id, revision, body, origin, name, references, tags } = this.h.read(token, data);
-      return { action, space, entry_id, revision, name, tags, body, body_visit: origin.body_visit, references };
+      return { action, space, entry_id, revision, name, tags, body, body_visit: origin.body_visit, references,
+        read_receipt: receipt(token, space, { entry_id, revision }) };
     }
     requireThat(role === "write" && this.card.writable, "DENIED");
-    const note = parse(tools.remember, data);
+    const references = request.references.map(({ read_receipt, ...ref }) => {
+      requireThat(timingSafeEqual(Buffer.from(read_receipt), Buffer.from(receipt(token, space, ref))), "DENIED");
+      return ref;
+    });
+    const note = parse(tools.remember, { ...data, references });
     const operation_id = digest(this.h.open(token).visit_id + "/" + note.operation_id);
     const result = this.h.remember(token, { ...note, operation_id });
     return { action, space, operation_id: note.operation_id, entry_id: result.entry_id, revision: result.revision, status: "saved" };

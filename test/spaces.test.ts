@@ -64,16 +64,18 @@ test("even equally named spaces own independent guides, quotas and references", 
     assert.equal(guided.action, "guide");
     assert.equal(guided.items.length, 1);
     assert.doesNotMatch(JSON.stringify(guided), /山上的海/);
-    assert.throws(() => first("remember", { ...note, operation_id: "2", references: [version] }), /DENIED/);
-    first("read", version);
+    assert.throws(() => first("remember", { ...note, operation_id: "2", references: [version] }), /INVALID/);
+    const source = first("read", version);
+    assert.equal(source.action, "read");
+    const citation = { ...version, read_receipt: source.read_receipt };
     assert.throws(() => second("read", version), /UNAVAILABLE/);
-    assert.throws(() => second("remember", { ...note, references: [version] }), /DENIED/);
+    assert.throws(() => second("remember", { ...note, references: [citation] }), /DENIED/);
     assert.throws(() => second("remember", { ...note, space: A }), /UNAVAILABLE/);
     const empty = second("guide");
     assert.equal(empty.action, "guide");
     assert.deepEqual(empty.items, []);
     assert.throws(() => first("remember", { operation_id: "big", body: "a".repeat(2048) }), /QUOTA/);
-    const reply = first("remember", { operation_id: "2", body: "潮水会往山上去吗？", references: [version] });
+    const reply = first("remember", { operation_id: "2", body: "潮水会往山上去吗？", references: [citation] });
     assert.equal(reply.action, "remember");
     const read = first("read", { entry_id: reply.entry_id, revision: reply.revision });
     assert.equal(read.action, "read");
@@ -213,7 +215,7 @@ test("only the operator may prepare local excerpts, which do not confer reading 
     assert.equal(JSON.stringify(list).includes(body), false);
     assert.ok(list.items[0].excerpts.join("").length < body.length);
     assert.throws(() => call("remember", { operation_id: "c", body: "问题",
-      references: [{ entry_id: saved.entry_id, revision: saved.revision }] }), /DENIED/);
+      references: [{ entry_id: saved.entry_id, revision: saved.revision }] }), /INVALID/);
   } finally { host.close(); }
 });
 
@@ -235,7 +237,9 @@ test("concurrent visitors can reuse an operation label but cannot share read or 
     const work = await guests[1].call("read", { ...reference, space });
     assert.equal(work.body, "独立来访 0");
     assert.equal(work.body_visit, entries[0].visit_id);
-    const response = { space, operation_id: "reply", body: "回应", references: [reference] };
+    const response = { space, operation_id: "reply", body: "回应",
+      references: [{ ...reference, read_receipt: work.read_receipt }] };
+    await guests[2].call("read", { ...reference, space });
     await assert.rejects(guests[2].call("remember", response), /DENIED/);
     const receipt = await guests[1].call("remember", response);
     assert.deepEqual(await guests[1].call("remember", response), receipt);

@@ -36,3 +36,14 @@ test('relay storage sees only a short-lived sealed envelope, bound to guest, req
   assert.throws(() => open(b, msg, 'in'));
   assert.throws(() => open(a, msg, 'in', msg.until));
 });
+
+test('an unencodable large response returns a bounded error without claiming a save failed', () => {
+  const grant = authorize(issue(privateKey, 'write', round, end, origin), pub, origin, 'guest');
+  const body = 'x'.repeat(140_000);
+  const until = Date.now() + 8000;
+  for (const [action,error] of [['read','LIMIT'], ['remember','CHECK_RESULT']]) {
+    const msg = seal(grant, nonce(), 'out', until, {action, body});
+    assert.deepEqual(open(grant, msg, 'out'), {error});
+  }
+  assert.throws(() => seal(grant, nonce(), 'in', until, {action:'remember', body}));
+});

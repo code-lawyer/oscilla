@@ -18,6 +18,8 @@ async function main() {
       "init                        在新目录建立独立身份和两个测试空间，仅输出验签公钥",
       "status                      查看本机配额、待整理数量和验签公钥，不联网",
       "host --accept               通过出站 HTTPS 临时接待，只读。另加 --allow-write 才签发留文邀请",
+      "接待期间输入 invite read 或 invite write 单独加发。用 status 查看编号，revoke read-1 只撤销该访客。",
+      "revoke read 或 revoke write 撤销相应角色全部邀请。每轮最多签发 16 张访客票，含已撤销票。",
       "summarize --accept          本地生成一批可回溯的摘录，不联网",
       "首次接待前将公钥设为 Vercel 生产变量 OSCILLA_ISSUER 并部署。不要上传私钥或邀请。",
     ].join("\n"));

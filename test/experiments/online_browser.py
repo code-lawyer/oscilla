@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 WEB = Path(__file__).resolve().parents[2] / "web"
-ORIGIN = "https://oscilla-rho.vercel.app"
+ORIGIN = os.environ.get("OSCILLA_SITE_ORIGIN", "https://oscilla-rho.vercel.app")
 OUTPUT = os.environ.get("HABITAT_TEST_ARTIFACTS")
 HEADERS = {x["key"]: x["value"] for x in json.loads(
     (WEB / "vercel.json").read_text("utf8"))["headers"][0]["headers"]}

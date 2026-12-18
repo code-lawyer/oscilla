@@ -7,8 +7,9 @@ const outbox = (round, id) => 'oscilla-out-' + round + '-' + id;
 export async function receiveHost(grant, call, broker) {
   if (call?.op === 'poll' && Object.keys(call).length === 1) {
     const msg = await broker.take(inbox(grant.round));
-    if (!msg || msg.until <= Date.now()) return { message: null };
-    checkEnvelope(msg);
+    const now = Date.now();
+    if (!msg || msg.until <= now) return { message: null };
+    checkEnvelope(msg, now);
     return { message: msg };
   }
   if (call?.op === 'reply' && Object.keys(call).length === 2) {

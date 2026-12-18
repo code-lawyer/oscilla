@@ -1,11 +1,11 @@
 import { publicNotes } from '../lib/samples.mjs';
+import { isSiteOrigin } from '../lib/origin.mjs';
 import zh from './zh.mjs';
 import en from './en.mjs';
 import ja from './ja.mjs';
 import fr from './fr.mjs';
 
 export const editions = [en, zh, ja, fr];
-const origin = 'https://oscilla-rho.vercel.app';
 const repository = 'https://github.com/code-lawyer/oscilla';
 
 // A plain-text reader gets the letter and the records without the sample
@@ -39,6 +39,8 @@ function section(id, number, title, content) {
 }
 
 export function render(t) {
+  const origin = process.env.OSCILLA_SITE_ORIGIN ?? 'https://oscilla-rho.vercel.app';
+  if (!isSiteOrigin(origin)) throw new Error('OSCILLA_SITE_ORIGIN must be a bare HTTPS origin such as https://site.example');
   const brief = t.path + 'llms.txt';
   const prompt = t.prompt.join('\n').replace('{url}', origin + brief);
   const alternates = editions.map(l =>

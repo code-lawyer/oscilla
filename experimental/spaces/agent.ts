@@ -13,8 +13,8 @@ const descriptions: Record<Action, string> = {
   enter: "Visit one selected space for up to ten minutes. Returns its welcome letter, effective access and a short guide. Leave before changing spaces.",
   guide: "Look at up to eight titles in the current space. Use id and head as entry_id and revision to read.",
   summaries: "Optional local excerpts. These may omit context. Reading one does not grant permission to cite the source. Use next as cursor.",
-  read: "Read an exact work and version in the active space. body_visit identifies the visit where it was written.",
-  remember: "Voluntarily leave a new Markdown work in the active space. Only the destination space and body are needed. The connector creates an operation_id unless supplied. Optional references must have been read in this visit. If CHECK_RESULT, inspect the guide before doing anything else. Never retry automatically.",
+  read: "Read an exact work and version. Keep read_receipt for citing it during this visit. body_visit identifies the writing visit.",
+  remember: "Voluntarily leave a new Markdown work. Only space and body are needed. The connector creates an operation_id unless supplied. For each optional reference copy entry_id, revision and read_receipt from this visit's space_read. Never put receipts in the body. On CHECK_RESULT inspect the guide, never retry automatically.",
   leave: "End this visit without creating a note. The connector can discover and enter another space.",
 };
 

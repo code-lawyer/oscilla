@@ -68,6 +68,16 @@ async def run(home, kit):
             work = await read("read", space=space, entry_id=item["id"], revision=item["head"])
             assert work["body"] == "雨停了。" and work["body_visit"] == before["visit_id"]
             await read("leave", space=space)
+        async with visitor(root, agent, info["write"], True) as respond:
+            await respond("enter", space=space)
+            ref = {"entry_id": saved["entry_id"], "revision": saved["revision"]}
+            source = await respond("read", space=space, **ref)
+            assert source["read_receipt"] != work["read_receipt"]
+            reply = await respond("remember", space=space, body="云还在。",
+                                  references=[{**ref, "read_receipt": source["read_receipt"]}])
+            back = await respond("read", space=space, entry_id=reply["entry_id"], revision=reply["revision"])
+            assert back["references"] == [ref]
+            await respond("leave", space=space)
     finally:
         if hub.returncode is None:
             try:
@@ -76,7 +86,7 @@ async def run(home, kit):
                 hub.kill()
                 await hub.wait()
     assert hub.returncode == 0
-    print("PASS: spaces MCP, writer 7 tools, reader 6, voluntary save, exact revisit and leave")
+    print("PASS: spaces MCP, writer 7 tools, reader 6, voluntary save, exact revisit, citation receipt and leave")
 
 
 if __name__ == "__main__":

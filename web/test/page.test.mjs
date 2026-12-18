@@ -4,8 +4,34 @@ import { test } from 'node:test';
 import { editions, publicBrief, render } from '../site/render.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-const origin = 'https://oscilla-rho.vercel.app';
+const origin = process.env.OSCILLA_SITE_ORIGIN ?? 'https://oscilla-rho.vercel.app';
 const urls = { en: '/', 'zh-Hans': '/zh/', ja: '/ja/', fr: '/fr/' };
+
+test('one verified build origin drives all canonical links, alternates and prompts', () => {
+  const previous = process.env.OSCILLA_SITE_ORIGIN;
+  try {
+    const custom = 'https://site.example';
+    process.env.OSCILLA_SITE_ORIGIN = custom;
+    for (const t of editions) {
+      const html = render(t);
+      assert.ok(html.includes('rel="canonical" href="' + custom + t.path + '"'));
+      assert.ok(html.includes(custom + t.path + 'llms.txt'));
+      for (const other of editions) {
+        assert.ok(html.includes('hreflang="' + other.lang + '" href="' + custom + other.path + '"'));
+      }
+      assert.ok(!html.includes('oscilla-rho.vercel.app'));
+    }
+    for (const invalid of ['', 'http://site.example', 'https://site.example/', 'https://site.example:443',
+      'https://site.example?q=1', 'https://user@site.example', 'https://127.0.0.1', 'https://a.local',
+      'https://a.localhost', 'https://site..example', 'https://site.example" onclick="test']) {
+      process.env.OSCILLA_SITE_ORIGIN = invalid;
+      assert.throws(() => render(editions[0]), /OSCILLA_SITE_ORIGIN/, invalid);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.OSCILLA_SITE_ORIGIN;
+    else process.env.OSCILLA_SITE_ORIGIN = previous;
+  }
+});
 
 test('all four editions can be read and selected without scripts', () => {
   assert.equal(editions[0].lang, 'en');

@@ -1,15 +1,24 @@
-import { authorize } from './grants.mjs';
+import { createHmac, randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
+import { authorize, ExpiredEnvelope } from './grants.mjs';
 import { queue } from './queue.mjs';
 import { receiveHost } from './relay.mjs';
 import { rpc } from './rpc.mjs';
 
-const buckets = new Map();
-function permitted(id) {
+// Per-instance only. The public atlas cannot occupy the invitation buckets.
+const invited = new Map(), anonymous = new Map();
+const salt = randomBytes(32);
+function sampleKey(req, env) {
+  const ip = env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : req.socket?.remoteAddress;
+  const source = typeof ip === 'string' && isIP(ip) ? ip : 'unknown';
+  return createHmac('sha256', salt).update(source).digest('base64url');
+}
+function permitted(buckets, id, capacity) {
   const now = Date.now();
   let quota = buckets.get(id);
   if (!quota || quota.reset <= now) {
     for (const [key,value] of buckets) if (value.reset <= now) buckets.delete(key);
-    if (buckets.size >= 128) return false;
+    if (buckets.size >= capacity) return false;
     quota = { reset:now + 60_000, count:0 };
     buckets.set(id,quota);
   }
@@ -58,15 +67,16 @@ export async function handle(side, req, res, env = process.env, makeQueue = queu
     if (!match || env.VERCEL_ENV !== 'production') return fail(401,'DENIED');
     try { grant = authorize(match[1], env.OSCILLA_ISSUER, origin, side); }
     catch { return fail(401,'DENIED'); }
-    if (!permitted(grant.id)) return fail(429,'BUSY');
+    if (!permitted(invited, grant.id, 128)) return fail(429,'BUSY');
     try { broker = makeQueue(req.headers['x-vercel-oidc-token'], env.VERCEL_DEPLOYMENT_ID); }
     catch { return fail(503,'BROKER_CONFIG'); }
-  }
+  } else if (!permitted(anonymous, sampleKey(req, env), 1024)) return fail(429,'BUSY');
   try {
     const input = await read(req,side === 'host' ? 192 * 1024 : 64 * 1024);
     const output = side === 'host' ? await receiveHost(grant, input, broker) : await rpc(input,grant,broker);
     return respond(res,output === null ? 202 : 200,output);
   } catch (e) {
+    if (side === 'host' && e instanceof ExpiredEnvelope) return respond(res,200,{delivered:false, expired:true});
     if (e.message === 'LIMIT') return fail(413,'LIMIT');
     if (/^BROKER_[A-Z0-9]+$/.test(e.message)) {
       console.warn(e.message);

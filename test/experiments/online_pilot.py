@@ -92,6 +92,17 @@ async def pilot(args):
             work = await read("read", **a, **reference)
             assert work["body"] == body and work["body_visit"] == visit["visit_id"]
             print("PASS two-phase save, idempotency, separate read-only visitor, body and origin", flush=True)
+            added = await control("invite read")
+            extra = next(g["file"] for g in added["guests"] if g["slot"] == "read-2")
+            async with visitor(args.site, extra) as other:
+                assert (await other("enter", **a))["visit_id"] != reading["visit_id"]
+                assert (await other("read", **a, **reference))["body"] == body
+                remaining = await control("revoke read-2")
+                assert [g["slot"] for g in remaining["guests"]] == ["read-1", "write-1"]
+                assert not Path(extra).exists() and Path(tickets["read"]).is_file()
+                await other("read", **a, **reference, expect="DENIED")
+                assert (await read("read", **a, **reference))["body"] == body
+            print("PASS per-guest revocation, same-role visit and original reference retained", flush=True)
             await write("enter", **b)
             assert not any(x["id"] == reference["entry_id"] for x in (await write("guide", **b))["items"])
             saved_b = await write("remember", **b, body=second, name="岩层 · " + marker)

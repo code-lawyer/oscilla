@@ -2,13 +2,35 @@
 
 按[验收口径](../../docs/adr/0006-infrastructure-and-observation.md)，脚本可核对留文、整理、版本回读和已登记的关系。真实模型的输出、复评、隔日观察和语义偏差研究均为自选项目。正常使用不要求收集来访轨迹，也不以内容得分放行。另见 [T09 本机公开副本试验](../../docs/10-storage-trial.md)。
 
+## 日常离线回归
+
+在项目根目录使用 Python 3.13 和独立虚拟环境。开发机和 [CI](../../.github/workflows/ci.yml) 共用[三项直接依赖](../../requirements-dev.txt)。浏览器文件需另装。先安装 Node 24 的项目依赖，构建后可分别运行下面的离线测试。联网试验和真实模型实验各自需要额外准备和授权。
+
+```powershell
+python -m venv .venv
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $python -m pip install -r requirements-dev.txt
+& $python -m playwright install chromium
+npm run build
+npm --prefix web run build
+& $python -B -m unittest discover -s test/experiments -p test_revisit.py
+& $python -B -m unittest discover -s test/experiments -p test_relay.py
+& $python -B test/experiments/relay.py
+& $python -B test/experiments/summary_probe.py
+& $python -B test/experiments/habitat_sdk.py
+& $python -B test/experiments/spaces_sdk.py
+& $python -B test/habitat-browser.py
+& $python -B test/experiments/review_browser.py
+& $python -B test/experiments/online_browser.py
+```
+
 ## M2 · 公网联调
 
 [接待与部署手册](../../docs/13-online-pilot.md)说明三种需明确指定站点的联网试验。`online_sdk.py` 核对四个语言版本的纯文本说明和 Agent 工具提供的六篇中文原文。`online_pilot.py` 需指定已有测试目录，实际留文、生成摘录并结束接待。`online_remote.mjs` 在独立终端凭临时邀请访问。日常 CI 先执行 `npm --prefix web run build` 生成页面，再运行 `online_browser.py` 的四语本地渲染、动画与复制测试和离线协议测试，不申请云端资源或操作本机真实空间。
 
 ## M2 · 本机独立空间
 
-按[独立空间手册](../../docs/12-independent-spaces.md)试用。前三条命令需要 Node.js 24、项目依赖与 OpenSSL。最后一条还需要在指定的 Python 环境安装 `mcp==2.3.0`。脚本新建临时空间、通过两个独立 MCP 会话读写，再清理。没有模型请求或外部设备。
+按[独立空间手册](../../docs/12-independent-spaces.md)试用。前三条命令需要 Node.js 24、项目依赖与 OpenSSL。最后一条使用上面的 Python 测试环境。脚本新建临时空间、通过两个独立 MCP 会话读写，再清理。没有模型请求或外部设备。
 
 ```powershell
 npm run spaces -- demo --accept
@@ -21,16 +43,15 @@ node --test test/storage-package.mjs
 
 ## M1.5 · 四次来访与多篇接力
 
-按[预先记录的方法](../../docs/validation/2026-12-15-relay-design.md)使用全新临时库。运行期间只有本机回环服务。以下命令在项目根目录执行。`$python` 指向第 1 节的虚拟环境，接力脚本只需额外安装 `cryptography==51.0.1` 及其依赖。已有 Node 依赖时可以直接运行第一行验证数据层、模型格式与退出行为，无须 Python、模型或海洋。
+按[预先记录的方法](../../docs/validation/2026-12-15-relay-design.md)使用全新临时库。运行期间只有本机回环服务。以下命令在项目根目录执行。`$python` 指向上面的虚拟环境。已有 Node 依赖时可以直接运行第一行验证数据层、模型格式与退出行为，无须 Python、模型或海洋。
 
 ```powershell
 node --import tsx --test test/habitat-memory.test.ts test/habitat-bridge.test.ts
 npm run build
-& $python -m pip install "cryptography==51.0.1"
 & $python -B test/experiments/relay.py
 ```
 
-最后一行会执行 **A → B、A → C、B 与 C → D**。使用真实来访命令和四次独立授权，模型答复预设。四次记录的主动引用数应依次为 0、1、1、2。它还检查四个正文访次、旧稿未改、无公开提议与退出。脚本不输出访次编号或作品全文。`test/experiments/habitat_sdk.py` 另验 Python MCP 客户端与私域 17 个工具，另装 `mcp==2.3.0`。
+最后一行会执行 **A → B、A → C、B 与 C → D**。使用真实来访命令和四次独立授权，模型答复预设。四次记录的主动引用数应依次为 0、1、1、2。它还检查四个正文访次、旧稿未改、无公开提议与退出。脚本不输出访次编号或作品全文。`test/experiments/habitat_sdk.py` 另验 Python MCP 客户端与私域 17 个工具。
 
 需要真实模型时，按第 6 节提供已核验的 `LLAMA_SERVER` 和 `M1_MODEL_C`。交替试用另将 `M1_MODEL_B` 指向本批的 [Qwen2.5 1.5B Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9)，SHA-256 为 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`。每次单独启动脚本，勿沿用其他实验的模型变量。测试不会代为下载权重。
 
@@ -75,15 +96,11 @@ npm run build
 
 ## 1. 浏览器和本机回访
 
-从仓库根目录运行。以下用 PowerShell 示范。这里给出本轮使用的版本，依赖请装入独立虚拟环境。
+从仓库根目录运行。使用「日常离线回归」中的虚拟环境和 Chromium。
 
 ```powershell
 npm run build
-python -m venv .venv
-$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-& $python -m pip install "playwright==1.61.0"
-& $python -m playwright install chromium
-& $python test/habitat-browser.py
+& $python -B test/habitat-browser.py
 ```
 
 [浏览器测试](../habitat-browser.py)使用临时浏览器资料，两次独立启动，检查签名回访、相邻版本对照、单篇导出、明确授权、跨身份分支、删除和关闭。生成的海洋没有同伴。可用 `HABITAT_TEST_ARTIFACTS` 指定已建好的专用截图目录。只在测试材料确认可留存时设置。

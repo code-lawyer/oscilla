@@ -1,0 +1,5 @@
+# Direct dependencies for the Python 3.13 offline CI checks.
+# Browser tests also need: python -m playwright install chromium
+cryptography==51.0.1
+mcp==2.3.0
+playwright==1.61.0

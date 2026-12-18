@@ -1,12 +1,12 @@
 import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { requireThat, parse } from "../../src/habitat/common.js";
 import { preparePrivateFiles } from "../../src/habitat/storage.js";
 import { Space, address } from "../spaces/space.js";
 import { publicPart } from "../../web/lib/grants.mjs";
+import { isSiteOrigin } from "../../web/lib/origin.mjs";
 
 const profile = z.strictObject({
   version: z.literal("oscilla-online-1"), origin: z.string(), secret: z.string().max(160),
@@ -15,9 +15,7 @@ const profile = z.strictObject({
 const stat = (p: string) => lstatSync(p, { throwIfNoEntry: false });
 
 function location(directory: string, origin: string, create: boolean) {
-  const url = new URL(origin);
-  requireThat(origin === "https://" + url.hostname && url.hostname.includes(".") && !isIP(url.hostname) &&
-    !url.hostname.endsWith(".localhost") && !url.hostname.endsWith(".local") && url.hostname.length < 200, "INVALID");
+  requireThat(isSiteOrigin(origin), "INVALID");
   const home = resolve(directory);
   requireThat(directory.trim() && !home.startsWith("\\\\") && dirname(home) !== home, "INVALID");
   for (let p = dirname(home); p !== dirname(p); p = dirname(p)) requireThat(stat(p)?.isDirectory(), "UNAVAILABLE");
